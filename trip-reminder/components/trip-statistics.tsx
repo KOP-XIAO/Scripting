@@ -56,7 +56,7 @@ function StatsBlock({ title, icon, theme, children, footer }: { title: string; i
 function FilterControl({ label, icon, theme, action }: { label: string; icon: string; theme: Theme; action?: () => void }) {
   const content = <HStack spacing={6} padding={{ horizontal: 8, vertical: 7 }}>
     <Image systemName={icon} font={12} foregroundStyle={theme.accent} accessibilityHidden={true} />
-    <Text font="caption" foregroundStyle={theme.accent} lineLimit={1} minScaleFactor={0.6}>{label}</Text>
+    <Text font="caption" foregroundStyle={theme.ink} lineLimit={1} minScaleFactor={0.6}>{label}</Text>
   </HStack>
   return action ? <Button buttonStyle="plain" frame={{ minWidth: 0, maxWidth: "infinity", minHeight: 36 }} background={<RoundedRectangle cornerRadius={8} fill={theme.accentSoft} />} action={action}>{content}</Button>
     : <VStack frame={{ minWidth: 0, maxWidth: "infinity", minHeight: 36 }} background={<RoundedRectangle cornerRadius={8} fill={theme.accentSoft} />}>{content}</VStack>
@@ -198,7 +198,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
         })}
         {onTogglePeriods && chartPeriods.length > 3 ? <Toggle
           title={showAllPeriods ? "收起明细" : `展开全部 ${chartPeriods.length} ${weekly ? "周" : "个月"}`}
-          value={showAllPeriods} onChanged={onTogglePeriods} /> : null}
+          value={showAllPeriods} onChanged={onTogglePeriods} foregroundStyle={theme.ink} /> : null}
       </VStack> : null}
     </StatsBlock>
     <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />
@@ -212,7 +212,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
       </VStack>)}</HStack>
     </StatsBlock>
     <StatsBlock theme={theme} title="常用车站与机场" icon="mappin.and.ellipse" footer={<Text font="caption" foregroundStyle={theme.sub}>最多显示前 8 处。只统计行程两端，不包含经停站；同名车站与机场分别统计。</Text>}>
-      {onChoosePlaceMetric ? <Button buttonStyle="plain" frame={{ minHeight: 32, maxWidth: "infinity", alignment: "leading" }} action={onChoosePlaceMetric}><HStack spacing={7}><Image systemName="line.3.horizontal.decrease.circle" font={13} foregroundStyle={theme.accent} accessibilityHidden={true} /><Text foregroundStyle={theme.accent}>{metricLabel}</Text></HStack></Button> : <Text foregroundStyle={theme.ink}>{metricLabel}</Text>}
+      {onChoosePlaceMetric ? <Button buttonStyle="plain" frame={{ minHeight: 32, maxWidth: "infinity", alignment: "leading" }} action={onChoosePlaceMetric}><HStack spacing={7}><Image systemName="line.3.horizontal.decrease.circle" font={13} foregroundStyle={theme.accent} accessibilityHidden={true} /><Text foregroundStyle={theme.ink}>{metricLabel}</Text></HStack></Button> : <Text foregroundStyle={theme.ink}>{metricLabel}</Text>}
       {places.length ? places.slice(0, 8).map((place, index) => <HStack key={`${place.mode}-${place.name}`} alignment="top" spacing={12}>
         <Text font="caption" monospacedDigit foregroundStyle={theme.sub} frame={{ width: 16 }} padding={{ top: 3 }}>{String(index + 1)}</Text>
         <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -238,7 +238,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
     </StatsBlock>
     <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />
     <StatsBlock theme={theme} title="更多分析" icon="info.circle">
-      {onToggleMoreAnalysis ? <Toggle title="时长、完整度与统计说明" value={showMoreAnalysis} onChanged={onToggleMoreAnalysis} /> : null}
+      {onToggleMoreAnalysis ? <Toggle title="时长、完整度与统计说明" value={showMoreAnalysis} onChanged={onToggleMoreAnalysis} foregroundStyle={theme.ink} /> : null}
       {!onToggleMoreAnalysis || showMoreAnalysis ? <VStack alignment="leading" spacing={16}>
         <StatsBlock theme={theme} title="时长统计" icon="clock" footer={<Text font="caption" foregroundStyle={theme.sub}>仅使用已填写或可由出发 / 到达时间计算的时长；缺失时长不按 0 分钟计入平均。</Text>}>
           <HStack accessibilityElement="combine"><Text foregroundStyle={theme.ink}>平均每次</Text><Spacer /><Text fontWeight="semibold" foregroundStyle={theme.ink}>{insights.averageMinutes === null ? "暂无可用时长" : minutesText(insights.averageMinutes)}</Text></HStack>

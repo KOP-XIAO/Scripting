@@ -17,8 +17,9 @@ const records = () => [
   trip('rail-2098', { departDate: '2098-02-04', durationMin: 30 }),
   trip('active', { archivedAt: undefined, durationMin: 9999 }),
 ];
-function fixture(trips = records(), themeKey = 'ticket') {
+function fixture(trips = records(), themeKey = 'ticket', accentKey) {
   const storage = new Map([['rail.trips', JSON.parse(JSON.stringify(trips))], ['rail.theme', themeKey]]);
+  if (accentKey) storage.set('rail.accent', accentKey);
   const bags = new Map(), answers = [], sheets = [];
   let activeBag, cursor = 0, root;
   const native = new Proxy({
@@ -262,7 +263,7 @@ test('statistics share one continuous themed scroll surface with internal headin
        assert.equal(f.nodes(paired).filter(node => node.type === 'Button').length, 2);
       for (const button of filters) {
         const label = f.nodes(button).find(node => node.type === 'Text');
-        assert.equal(label.props.foregroundStyle, theme.accent);
+        assert.equal(label.props.foregroundStyle, theme.ink);
          assert.equal(button.props.buttonStyle, 'plain');
          assert.ok(button.props.frame.minHeight >= 32);
           if (!f.texts(button).some(label => label.startsWith('站点排行：'))) {
@@ -668,6 +669,58 @@ test('statistics default to three period rows and expandable secondary analysis 
   statistic(f, '累计时长', '3 小时 30 分钟');
 });
 
+test('native toggle titles explicitly use readable theme ink across all eight themes', () => {
+  const luminance = hex => {
+    const values = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return values[0] * 0.2126 + values[1] * 0.7152 + values[2] * 0.0722;
+  };
+  let minimum = Infinity;
+  for (const themeKey of Object.keys(fixture().exports.THEMES)) {
+    const f = fixture(records(), themeKey), theme = f.exports.THEMES[themeKey];
+    const toggles = f.detail.nodes().filter(node => node.type === 'Toggle');
+    assert.equal(toggles.length, 2, `${themeKey} must expose both expansion toggles`);
+    for (const toggle of toggles) {
+      assert.equal(toggle.props.foregroundStyle, theme.ink, `${themeKey} toggle title must not inherit an unreadable default`);
+    }
+    const contrast = (Math.max(luminance(theme.ink), luminance(theme.cardTop)) + 0.05) /
+      (Math.min(luminance(theme.ink), luminance(theme.cardTop)) + 0.05);
+    assert.ok(contrast >= 4.5, `${themeKey} body text contrast ${contrast.toFixed(2)}:1`);
+    minimum = Math.min(minimum, contrast);
+  }
+  console.log(`Toggle title minimum contrast: ${minimum.toFixed(2)}:1`);
+});
+
+test('filter control labels stay readable across all theme and accent combinations', () => {
+  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  const luminance = values => {
+    const linear = values.map(v => v / 255).map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  };
+  const catalog = fixture();
+  let minimum = Infinity, worst = '';
+  for (const themeKey of Object.keys(catalog.exports.THEMES)) {
+    for (const accentKey of Object.keys(catalog.exports.ACCENTS)) {
+      const f = fixture(records(), themeKey, accentKey), theme = f.detailElement.props.theme;
+      const buttons = f.detail.nodes().filter(node => node.type === 'Button' && node.props.buttonStyle === 'plain');
+      assert.equal(buttons.length, 6, 'year, mode, range, dimension, measure and place-metric controls must all be present');
+      for (const button of buttons) {
+        const label = f.nodes(button).find(node => node.type === 'Text' && node.props.foregroundStyle === theme.ink);
+        assert.ok(label, `${themeKey}/${accentKey} must use the theme body color for its control label`);
+        const soft = button.props.background?.props.fill.match(/[\d.]+/g).map(Number);
+        const background = soft
+          ? soft.slice(0, 3).map((value, index) => value * soft[3] + rgb(theme.cardTop)[index] * (1 - soft[3]))
+          : rgb(theme.cardTop);
+        const ratio = (Math.max(luminance(rgb(theme.ink)), luminance(background)) + 0.05) /
+          (Math.min(luminance(rgb(theme.ink)), luminance(background)) + 0.05);
+        if (ratio < minimum) { minimum = ratio; worst = `${themeKey}/${accentKey}`; }
+        assert.ok(ratio >= 4.5, `${themeKey}/${accentKey} control label contrast ${ratio.toFixed(2)}:1`);
+      }
+    }
+  }
+  console.log(`Filter control minimum contrast: ${minimum.toFixed(2)}:1 (${worst})`);
+});
+
 test('statistics Tab receives live parent records and standalone props honor title and optional close', () => {
   const f = fixture();
   const tab = f.home.nodes().find(node => node.type === 'Tab' && node.props.value === 'statistics');
@@ -693,7 +746,7 @@ test('statistics Tab receives live parent records and standalone props honor tit
 
 (async () => {
   const result = await esbuild.build({
-    stdin: { contents: 'import "./index"; export { TripStatisticsPage, TripStatisticsContent } from "./components/trip-statistics"; export { THEMES } from "./services/theme"; export { archiveInsights, archiveTrendBreakdown, archiveTrendTimeline } from "./services/statistics";', resolveDir: ROOT, loader: 'ts' },
+    stdin: { contents: 'import "./index"; export { TripStatisticsPage, TripStatisticsContent } from "./components/trip-statistics"; export { THEMES, ACCENTS } from "./services/theme"; export { archiveInsights, archiveTrendBreakdown, archiveTrendTimeline } from "./services/statistics";', resolveDir: ROOT, loader: 'ts' },
     bundle: true, platform: 'node', format: 'cjs', write: false, external: ['scripting'],
     jsxFactory: '__jsx', jsxFragment: '__Fragment', logLevel: 'silent',
   });
