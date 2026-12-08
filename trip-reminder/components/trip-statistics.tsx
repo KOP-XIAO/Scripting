@@ -63,7 +63,7 @@ function FilterControl({ label, icon, theme, action }: { label: string; icon: st
 }
 
 /** Pure native view, also used by the desktop layout preview. */
-export function TripStatisticsContent({ insights, theme, placeMetric = "total", timeline, trendMonths = timeline?.granularity === "week" ? 3 : insights.months.length > 3 ? 12 : insights.months.length === 1 ? 1 : 3, onChooseYear, onChooseMode, onChoosePlaceMetric, onChooseTrend, breakdown, breakdownDimension = "departure", onChooseBreakdownDimension, measure = "count", onChooseMeasure, title = "出行统计", onClose }: {
+export function TripStatisticsContent({ insights, theme, placeMetric = "total", timeline, trendDays, trendMonths = timeline?.granularity === "week" ? 3 : insights.months.length > 3 ? 12 : insights.months.length === 1 ? 1 : 3, onChooseYear, onChooseMode, onChoosePlaceMetric, onChooseTrend, breakdown, breakdownDimension = "departure", onChooseBreakdownDimension, measure = "count", onChooseMeasure, title = "出行统计", onClose }: {
   insights: ArchiveInsights
   measure?: TrendMeasure
   onChooseMeasure?: () => void
@@ -75,6 +75,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
   onChooseBreakdownDimension?: () => void
   theme: Theme
   placeMetric?: PlaceMetric
+  trendDays?: 30 | 90
   trendMonths?: 1 | 3 | 12
   onChooseTrend?: () => void
   onChooseYear?: () => void
@@ -84,7 +85,8 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
   const { summary, months, longest } = insights
   const yearLabel = `年份：${insights.selectedYear === null ? "全部年份" : `${insights.selectedYear} 年`}`
   const modeFilterLabel = `出行方式：${insights.selectedMode === "all" ? "全部方式" : modeLabel(insights.selectedMode)}`
-  const trendLabel = `趋势范围：${trendMonths === 12 ? "12 个月" : `最近 ${trendMonths} 个月`}`
+  const rolling = trendDays === 30 || trendDays === 90
+  const trendLabel = `趋势范围：${rolling ? `最近 ${trendDays} 日` : trendMonths === 12 ? "12 个月" : `最近 ${trendMonths} 个月`}`
   const metricLabel = `站点排行：${PLACE_LABELS[placeMetric]}`
   const places = [...summary.places].filter(place => place[placeMetric] > 0).sort((a, b) =>
     b[placeMetric] - a[placeMetric] || a.name.localeCompare(b.name, "zh-CN") || a.mode.localeCompare(b.mode, "en"))
@@ -113,8 +115,11 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
   const labels = new Map(series.map(item => [item.key, item.label]))
   const chartMinutes = chartPeriods.reduce((total, item) => total + item.totalMinutes, 0)
   const chartKnown = timeline || breakdown ? chartPeriods.reduce((total, item) => total + (item.knownDurationCount ?? 0), 0) : undefined
-  const barWidth = weekly ? trendMonths === 1 ? 20 : 10 : trendMonths === 12 ? 12 : 24
-  const trendNotes = `按出发日期${weekly ? "分周统计，周一至周日；首尾周仅显示所选范围内日期" : "分月统计"}；概览仍含全部筛选归档。${trendMonths !== 12 ? `截至当前筛选最近有效出发月份，展示最近 ${trendMonths} 个月。` : insights.selectedYear === null ? "图表展示截至最近有效出发月份的连续 12 个月。" : "图表展示所选年份的 1 至 12 月。"}${insights.selectedYear === null ? "" : "所有图示仅限所选年份，年初范围可能不足所选月数。"}`
+  const compactWeekly = weekly && chartPeriods.length > 6
+  const barWidth = weekly ? compactWeekly ? 10 : trendDays === 30 ? 16 : 20 : timeline?.granularity === "month" || trendMonths === 12 ? 12 : 24
+  const trendNotes = rolling
+    ? `按出发日期分周统计，周一至周日；首尾周仅显示所选范围内日期。最近 ${trendDays} 日为包含今天的滚动窗口，仅统计窗口内且不晚于今天的行程；未来及窗口外行程均不计入本页任何统计。${insights.selectedYear === null ? "" : "滚动窗口再与所选年份取交集，年份外日期不计入。"}`
+    : `按出发日期${weekly ? "分周统计，周一至周日；首尾周仅显示所选范围内日期" : "分月统计"}；概览仍含全部筛选归档。${trendMonths !== 12 ? `截至当前筛选最近有效出发月份，展示最近 ${trendMonths} 个月。` : insights.selectedYear === null ? "图表展示截至最近有效出发月份的连续 12 个月。" : "图表展示所选年份的 1 至 12 月。"}${insights.selectedYear === null ? "" : "所有图示仅限所选年份，年初范围可能不足所选月数。"}`
   const durationCoverage = `已知时长 ${summary.knownDurationCount} 次 · 缺少时长 ${summary.unknownDurationCount} 次`
   return <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }} background={theme.cardTop}
     navigationTitle={title} navigationBarTitleDisplayMode="inline"
@@ -153,7 +158,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
         {maximum > 0 ? <HStack alignment="bottom" spacing={3} frame={{ height: 170 }}>
           {chartPeriods.map((item, index) => <VStack key={item.key} spacing={4} frame={{ minWidth: 0, maxWidth: "infinity", minHeight: 170, maxHeight: 170 }}
             accessibilityElement="ignore" accessibilityLabel={`${item.fullLabel}：${item.total} 次${item.segments.filter(segment => segment.count > 0).map(segment => `，${labels.get(segment.key) ?? segment.key} ${segment.count} 次`).join("")}，火车 ${item.rail} 次，航班 ${item.flight} 次，${item.totalMinutes > 0 ? `已知累计时长 ${minutesText(item.totalMinutes)}` : item.total > 0 ? "暂无可用时长" : "无行程"}`}>
-            <Text font={weekly && trendMonths === 3 ? 10 : 11} monospacedDigit foregroundStyle={theme.ink} lineLimit={1} minScaleFactor={0.6} frame={{ height: 20 }}>{duration ? item.totalMinutes > 0 ? shortMinutes(item.totalMinutes) : "—" : String(item.total)}</Text>
+            <Text font={compactWeekly ? 10 : 11} monospacedDigit foregroundStyle={theme.ink} lineLimit={1} minScaleFactor={0.6} frame={{ height: 20 }}>{duration ? item.totalMinutes > 0 ? shortMinutes(item.totalMinutes) : "—" : String(item.total)}</Text>
             <VStack spacing={0} frame={{ height: 122, alignment: "bottom" }}>
               <VStack spacing={0} frame={{ width: barWidth, height: valueOf(item) / maximum * 122 }} accessibilityHidden={true}>
                 {timeline || breakdown ? item.segments.filter(segment => (duration ? segment.minutes : segment.count) > 0).map(segment =>
@@ -161,7 +166,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
                   : valueOf(item) > 0 ? <Rectangle fill={theme.accent} frame={{ width: barWidth, height: valueOf(item) / maximum * 122 }} /> : null}
               </VStack>
             </VStack>
-            <Text font={weekly && trendMonths === 3 ? 9 : 11} monospacedDigit foregroundStyle={theme.sub} lineLimit={1} minScaleFactor={0.6} frame={weekly && trendMonths === 3 ? { width: 30, height: 20 } : { minWidth: 0, maxWidth: "infinity", height: 20 }}>{!weekly || trendMonths === 1 || index % 2 === 0 ? item.axisLabel : ""}</Text>
+            <Text font={compactWeekly ? 9 : weekly ? 10 : 11} monospacedDigit foregroundStyle={theme.sub} lineLimit={1} minScaleFactor={0.6} frame={compactWeekly ? { width: 30, height: 20 } : { minWidth: 0, maxWidth: "infinity", height: 20 }}>{!compactWeekly || index % 2 === 0 ? item.axisLabel : ""}</Text>
           </VStack>)}
         </HStack> : <Text font="subheadline" foregroundStyle={theme.sub}>{duration && chartCount > 0 ? "暂无可用时长" : `当前范围没有可绘制的${weekly ? "周次" : "月份"}。归档行程并补全出发日期后，即可查看出行变化。`}</Text>}
         {series.length ? <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
@@ -239,22 +244,24 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
     <StatsBlock theme={theme} title="统计说明" icon="info.circle">
       <Text font="caption" foregroundStyle={theme.sub}>{trendNotes}</Text>
       <Text font="caption" foregroundStyle={theme.sub}>地点按车站 / 机场分别去重；活跃天数按有效出发日期去重。分区显示图示范围内最多的前 4 类，其余合并为其他；未填写项单独列出。</Text>
-      <Text font="caption" foregroundStyle={theme.sub}>每条归档记录计 1 次，不按乘客人数计数。包含手动归档的未来行程，仅代表本机已记录，未核实是否实际完成。</Text>
+      <Text font="caption" foregroundStyle={theme.sub}>{rolling
+        ? "每条归档记录计 1 次，不按乘客人数计数。滚动范围不包含未来或窗口外行程；手动归档仅代表本机已记录，未核实是否实际完成。"
+        : "每条归档记录计 1 次，不按乘客人数计数。包含手动归档的未来行程，仅代表本机已记录，未核实是否实际完成。"}</Text>
     </StatsBlock>
     </VStack>
     </ScrollView>
   </ZStack>
 }
 
-export function TripStatisticsPage({ theme, records: liveRecords, onClose, title = "出行统计" }: { theme: Theme; records?: TripRecord[]; onClose?: () => void; title?: string }) {
+export function TripStatisticsPage({ theme, records: liveRecords, onClose, title = "出行统计", today }: { theme: Theme; records?: TripRecord[]; onClose?: () => void; title?: string; today?: string }) {
   const [year, setYear] = useState<number | null>(null)
   const [mode, setMode] = useState<"all" | TripMode>("all")
   const [placeMetric, setPlaceMetric] = useState<PlaceMetric>("total")
-  const [trendMonths, setTrendMonths] = useState<1 | 3 | 12>(3)
+  const [range, setRange] = useState<30 | 90 | 12>(90)
   const [breakdownDimension, setBreakdownDimension] = useState<ArchiveTrendDimension>("departure")
   const [measure, setMeasure] = useState<TrendMeasure>("count")
   const records = liveRecords ?? listTrips()
-  const filter = { year: year ?? undefined, mode, trendMonths }
+  const filter = { year: year ?? undefined, mode, ...(range === 12 ? { trendMonths: 12 as const } : { trendDays: range, today }) }
   const insights = archiveInsights(records, filter)
   const timeline = archiveTrendTimeline(records, filter, breakdownDimension)
   const chooseYear = async () => {
@@ -272,9 +279,9 @@ export function TripStatisticsPage({ theme, records: liveRecords, onClose, title
     if (index != null && index >= 0 && index < values.length) setPlaceMetric(values[index])
   }
   const chooseTrend = async () => {
-    const values: Array<1 | 3 | 12> = [1, 3, 12]
-    const index = await Dialog.actionSheet({ title: "趋势范围", actions: [{ label: "最近 1 个月" }, { label: "最近 3 个月" }, { label: "12 个月" }], cancelButton: true })
-    if (index != null && index >= 0 && index < values.length) setTrendMonths(values[index])
+    const values: Array<30 | 90 | 12> = [30, 90, 12]
+    const index = await Dialog.actionSheet({ title: "趋势范围", actions: [{ label: "最近 30 日" }, { label: "最近 90 日" }, { label: "12 个月" }], cancelButton: true })
+    if (index != null && index >= 0 && index < values.length) setRange(values[index])
   }
   const chooseBreakdownDimension = async () => {
     const index = await Dialog.actionSheet({ title: "选择柱图分区", actions: DIMENSIONS.map(value => ({ label: DIMENSION_LABELS[value] })), cancelButton: true })
@@ -285,7 +292,7 @@ export function TripStatisticsPage({ theme, records: liveRecords, onClose, title
     const index = await Dialog.actionSheet({ title: "选择图表指标", actions: [{ label: "出行次数" }, { label: "累计时长" }], cancelButton: true })
     if (index != null && index >= 0 && index < values.length) setMeasure(values[index])
   }
-  return <TripStatisticsContent insights={insights} theme={theme} title={title} onClose={onClose} measure={measure} onChooseMeasure={() => void chooseMeasure()} placeMetric={placeMetric} trendMonths={trendMonths}
+  return <TripStatisticsContent insights={insights} theme={theme} title={title} onClose={onClose} measure={measure} onChooseMeasure={() => void chooseMeasure()} placeMetric={placeMetric} trendDays={range === 12 ? undefined : range} trendMonths={range === 12 ? 12 : undefined}
     timeline={timeline} breakdownDimension={breakdownDimension} onChooseBreakdownDimension={() => void chooseBreakdownDimension()}
     onChooseTrend={() => void chooseTrend()}
     onChooseYear={() => void chooseYear()} onChooseMode={() => void chooseMode()} onChoosePlaceMetric={() => void choosePlaceMetric()} />

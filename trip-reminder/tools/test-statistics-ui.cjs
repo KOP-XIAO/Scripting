@@ -48,6 +48,9 @@ function fixture(trips = records(), themeKey = 'ticket') {
   sandbox.exports = sandbox.module.exports;
   vm.runInNewContext(bundled, sandbox, { filename: 'statistics-ui-memory.cjs' });
   function invoke(element) {
+    if (element.type.name === 'TripStatisticsPage' && element.props.today === undefined) {
+      element = { ...element, props: { ...element.props, today: '2099-01-31' } };
+    }
     const previous = activeBag, previousCursor = cursor;
     if (!bags.has(element.type)) bags.set(element.type, []);
     activeBag = bags.get(element.type); cursor = 0;
@@ -135,12 +138,12 @@ test('actual archive navigation propagates light/dark themes and detail reads la
     assert.equal(f.detailElement.props.theme.ink, theme.ink, 'archive must pass the theme to detail');
     assert.equal(f.detail.tree.props.foregroundStyle, undefined, 'native navigation must retain adaptive system foreground');
     assert.ok(f.detail.nodes().some(node => node.props.background === theme.cardTop));
-    statistic(f, '累计行程', '3 次'); statistic(f, '累计时长', '3 小时 30 分钟');
+    statistic(f, '累计行程', '2 次'); statistic(f, '累计时长', '3 小时');
     assert.equal(f.archive.nodes().some(node => node.type === 'Section' && node.props.title === '常用车站与机场'), false);
     const saved = f.storage.get('rail.trips');
     f.storage.set('rail.trips', saved.map(record => record.id === 'rail-2099' ? { ...record, fromPlace: '测试新城', durationMin: 90 } : record));
     f.home.render(); f.detail.render();
-    statistic(f, '累计时长', '4 小时');
+    statistic(f, '累计时长', '3 小时 30 分钟');
     assert.ok(rankedNames(f).some(row => row.includes('测试新城')), 'mounted detail must read the new endpoint');
     f.storage.set('rail.trips', f.storage.get('rail.trips').filter(record => !record.archivedAt));
     f.archive.render(); f.detail.render();
@@ -150,6 +153,7 @@ test('actual archive navigation propagates light/dark themes and detail reads la
 });
 test('year and mode action sheets change actual totals, duration, trend and rankings independently', async () => {
   const f = fixture();
+  await f.choose('趋势范围：', '12 个月');
   await f.choose('年份：', '2099 年');
   statistic(f, '累计行程', '2 次'); statistic(f, '累计时长', '3 小时');
   visible(f.detail, '图示 2 次行程');
@@ -262,8 +266,9 @@ test('statistics share one continuous themed scroll surface with internal headin
 });
 test('weekly and monthly charts reserve native stack height, equal flexible columns and bottom-anchored bars', async () => {
   const f = fixture(records(), 'midnight');
-  for (const trendMonths of [3, 1, 12]) {
-    if (trendMonths !== 3) await f.choose('趋势范围：', trendMonths === 1 ? '最近 1 个月' : '12 个月');
+  for (const range of [90, 30, 12]) {
+    if (range !== 90) await f.choose('趋势范围：', range === 30 ? '最近 30 日' : '12 个月');
+    const expectedBarWidth = range === 90 ? 10 : range === 30 ? 16 : 12;
     for (const width of [201, 260, 320]) {
       f.detail.render(width);
       const section = trendBlock(f);
@@ -275,8 +280,8 @@ test('weekly and monthly charts reserve native stack height, equal flexible colu
       const chart = children.find(node => node.type === 'HStack' && node.props.frame?.height === 170);
       assert.ok(chart, 'chart must report a fixed 170-point height to the row');
       const columns = chart.props.children.flat(Infinity).filter(node => node?.type);
-      assert.equal(columns.length, trendMonths === 12 ? 12 : trendMonths === 1 ? 5 : 14);
-      assert.ok(columns.length * (trendMonths === 1 ? 20 : trendMonths === 3 ? 10 : 12) + (columns.length - 1) * chart.props.spacing <= width, 'fixed bars and column gaps fit narrow content widths');
+      assert.equal(columns.length, range === 12 ? 12 : range === 30 ? 5 : 13);
+      assert.ok(columns.length * expectedBarWidth + (columns.length - 1) * chart.props.spacing <= width, 'fixed bars and column gaps fit narrow content widths');
       for (const [columnIndex, column] of columns.entries()) {
         assert.equal(column.type, 'VStack');
         assert.equal(column.props.frame.minWidth, 0);
@@ -298,10 +303,13 @@ test('weekly and monthly charts reserve native stack height, equal flexible colu
          assert.equal(bar.props.spacing, 0);
          const segments = f.nodes(bar).filter(node => node.type === 'Rectangle');
          assert.ok(Math.abs(segments.reduce((sum, node) => sum + node.props.frame.height, 0) - bar.props.frame.height) < 1e-8);
-        assert.equal(bar.props.frame.width, trendMonths === 1 ? 20 : trendMonths === 3 ? 10 : 12);
+        assert.equal(bar.props.frame.width, expectedBarWidth);
         const total = Number(f.texts(count)[0]);
         assert.equal(bar.props.frame.height, total / 2 * 122, 'bar heights retain the actual counts and maximum');
-        assert.equal(f.texts(month)[0], trendMonths === 12 ? column.props.key.slice(5) : trendMonths === 1 || columnIndex % 2 === 0 ? column.props.key.slice(5).replace('-', '/') : '');
+        assert.equal(count.props.font, range === 90 ? 10 : 11);
+        assert.equal(month.props.font, range === 90 ? 9 : range === 30 ? 10 : 11);
+        assert.equal(month.props.frame.width, range === 90 ? 30 : undefined);
+        assert.equal(f.texts(month)[0], range === 12 ? column.props.key.slice(5) : range === 30 || columnIndex % 2 === 0 ? column.props.key.slice(5).replace('-', '/') : '');
       }
       const peakIndex = children.findIndex(node => node.type === 'Text' && f.texts(node)[0].startsWith('最多出行：'));
       assert.ok(peakIndex > children.indexOf(chart), 'peak caption must occupy a sibling slot after the whole chart');
@@ -320,6 +328,7 @@ test('weekly and monthly charts reserve native stack height, equal flexible colu
 test('empty, unknown and year-zero records keep truthful labels and finite bounded zero geometry', async () => {
   for (const trips of [[], [trip('unknown', { departDate: 'unknown', durationMin: 0, fromPlace: '', toPlace: '' })]]) {
     const f = fixture(trips);
+    await f.choose('趋势范围：', '12 个月');
     statistic(f, '累计行程', `${trips.length} 次`);
     statistic(f, '平均每次', '暂无可用时长'); statistic(f, '最长行程', '暂无可用时长');
     visible(f.detail, '图示 0 次行程', '已知时长 0 次 · 缺少时长 ' + trips.length + ' 次');
@@ -353,31 +362,32 @@ test('empty, unknown and year-zero records keep truthful labels and finite bound
   }
 });
 
-test('recent three months default, scope switching and year clipping keep overview and rankings intact', async () => {
+test('recent 90 days default, scope switching and year clipping update overview and rankings', async () => {
   const f = fixture();
   const columns = () => f.detail.nodes().filter(node => node.type === 'VStack' && /^\d{4}-\d\d(?:-\d\d)?$/.test(node.props.key || ''));
-  visible(f.detail, '趋势范围：最近 3 个月', '图示 2 次行程');
-  assert.equal(columns().length, 14);
-   assert.equal(columns()[0].props.key, '2098-11-01');
-   assert.equal(columns().at(-1).props.key, '2099-01-26');
+  visible(f.detail, '趋势范围：最近 90 日', '图示 2 次行程');
+  assert.equal(columns().length, 13);
+  assert.equal(columns()[0].props.key, '2098-11-03');
+  assert.equal(columns().at(-1).props.key, '2099-01-26');
+  statistic(f, '累计行程', '2 次');
   const beforeRanking = rankedNames(f);
   await f.choose('趋势范围：', '12 个月');
   assert.equal(f.sheets.at(-1).title, '趋势范围');
   visible(f.detail, '趋势范围：12 个月');
   assert.equal(columns().length, 12);
   statistic(f, '累计行程', '3 次');
-  assert.deepEqual(rankedNames(f), beforeRanking);
-  await f.choose('趋势范围：', '最近 3 个月');
+  assert.notDeepEqual(rankedNames(f), beforeRanking, '12-month scope restores the older archived trip');
+  await f.choose('趋势范围：', '最近 90 日');
   await f.choose('年份：', '2099 年');
   assert.equal(columns().length, 5);
-   assert.equal(columns()[0].props.key, '2099-01-01');
-   assert.equal(columns().at(-1).props.key, '2099-01-26');
-  assert.ok(f.detail.texts().some(text => text.includes('所有图示仅限所选年份')));
+  assert.equal(columns()[0].props.key, '2099-01-01');
+  assert.equal(columns().at(-1).props.key, '2099-01-26');
+  assert.ok(f.detail.texts().some(text => text.includes('滚动窗口再与所选年份取交集')));
   await f.choose('年份：', '2098 年');
   await f.choose('出行方式：', '航班');
   assert.equal(columns().length, 0);
   visible(f.detail, '图示 0 次行程');
-  assert.ok(f.detail.texts().some(text => text.includes('暂无可用日期')));
+  assert.ok(f.detail.texts().some(text => text.startsWith('2098-11-03 — 2098-12-31。')));
 });
 
 function trendBlock(f) { return statsBlock(f, f.detail.texts().includes('周度趋势') ? '周度趋势' : '月度趋势'); }
@@ -388,15 +398,15 @@ function legendRows(f) {
   return f.nodes(trendBlock(f)).filter(node => node.type === 'HStack' && node.props.key && node.props.accessibilityElement === 'combine' && f.nodes(node).some(child => child.type === 'RoundedRectangle'));
 }
 test('dimension selector changes actual period segments and legends without changing totals or rankings', async () => {
-  const trips = [trip('a', { departDate: '2099-01-03', code: 'G1' }), trip('b', { departDate: '2099-02-03', code: 'G2', toPlace: '测试丙' }),
-    trip('c', { departDate: '2099-02-04', fromPlace: '', toPlace: '', code: '' })];
+  const trips = [trip('a', { departDate: '2099-01-03', code: 'G1' }), trip('b', { departDate: '2099-01-10', code: 'G2', toPlace: '测试丙' }),
+    trip('c', { departDate: '2099-01-11', fromPlace: '', toPlace: '', code: '' })];
   const f = fixture(trips), ranking = rankedNames(f);
   for (const [dimension, label] of [['departure', '出发站'], ['arrival', '到达站'], ['code', '车次或航班号']]) {
     if (dimension !== 'departure') await f.choose('分区：', label);
     visible(f.detail, `分区：${label}`, '图示 3 次行程');
     statistic(f, '累计行程', '3 次');
     assert.deepEqual(rankedNames(f), ranking);
-    const expected = f.exports.archiveTrendTimeline(trips, { trendMonths: 3 }, dimension);
+    const expected = f.exports.archiveTrendTimeline(trips, { trendDays: 90, today: '2099-01-31' }, dimension);
     const rows = legendRows(f);
     assert.equal(rows.length, expected.series.length);
     assert.equal(rows.reduce((sum, row) => sum + Number(f.texts(row).at(-1).split(' ')[0]), 0), 3);
@@ -420,7 +430,7 @@ test('dimension selector changes actual period segments and legends without chan
   assert.equal(f.sheets.at(-1).title, '选择柱图分区');
 });
 test('all themes use six readable series colors and preserve complete top-four other unknown coverage', () => {
-  const trips = Array.from({ length: 7 }, (_, index) => trip(`category-${index}`, { fromPlace: index === 6 ? '' : `测试地点${index}`, departDate: `2099-0${index % 2 + 1}-03` }));
+  const trips = Array.from({ length: 7 }, (_, index) => trip(`category-${index}`, { fromPlace: index === 6 ? '' : `测试地点${index}`, departDate: `2099-01-${String(index + 3).padStart(2, '0')}` }));
   const luminance = hex => {
     const rgb = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
     return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
@@ -446,8 +456,8 @@ test('all themes use six readable series colors and preserve complete top-four o
 
 test('duration selector uses actual minutes, stable categories and colors, with known coverage and weekly averages', async () => {
   const trips = [trip('a', { departDate: '2099-01-03', durationMin: 60 }),
-    trip('b', { departDate: '2099-02-03', durationMin: 180, fromPlace: '测试丙' }),
-    trip('c', { departDate: '2099-02-04', durationMin: 0, fromPlace: '测试丁' })];
+    trip('b', { departDate: '2099-01-10', durationMin: 180, fromPlace: '测试丙' }),
+    trip('c', { departDate: '2099-01-11', durationMin: 0, fromPlace: '测试丁' })];
   const f = fixture(trips);
   const before = legendRows(f).map(row => [row.props.key, f.nodes(row).find(n => n.type === 'RoundedRectangle').props.fill]);
   await f.choose('图表：', '累计时长');
@@ -455,7 +465,7 @@ test('duration selector uses actual minutes, stable categories and colors, with 
   visible(f.detail, '图表：累计时长', '累计时长 · 单位：分钟', '图示 3 次行程', '2 次 · 3时 · 3时');
   assert.ok(f.detail.texts().some(text => text.includes('已知 2 次 / 3 次，缺少 1 次')));
   assert.deepEqual(legendRows(f).map(row => [row.props.key, f.nodes(row).find(n => n.type === 'RoundedRectangle').props.fill]), before);
-  const expected = f.exports.archiveTrendTimeline(trips, { trendMonths: 3 }, 'departure');
+  const expected = f.exports.archiveTrendTimeline(trips, { trendDays: 90, today: '2099-01-31' }, 'departure');
   for (const column of chartColumns(f)) {
     const month = expected.periods.find(period => period.key === column.props.key);
     const bars = f.nodes(column).filter(node => node.type === 'Rectangle');
@@ -483,39 +493,41 @@ test('duration-only missing data and pure content fallback remain truthful', asy
   visible(pure, '累计时长 · 单位：分钟', '1时');
   assert.ok(pure.nodes().some(node => node.type === 'Rectangle' && node.props.frame?.height === 122));
 });
-test('one-month weekly UI clips leap-month boundaries, keeps zero weeks, and filters without changing overview scope', async () => {
+test('recent 30 day weekly UI clips rolling boundaries, keeps zero weeks, and scopes the overview', async () => {
   const trips = [
-    trip('dec', { departDate: '2023-12-31' }), trip('jan', { departDate: '2024-01-31' }),
-    trip('feb-first', { departDate: '2024-02-01' }),
-    trip('feb-sunday', { departDate: '2024-02-04', mode: 'flight', durationMin: 120 }),
-    trip('feb-monday', { departDate: '2024-02-05' }),
-    trip('feb-last', { departDate: '2024-02-29', durationMin: 0 }),
+    trip('before', { departDate: '2098-12-31' }), trip('future', { departDate: '2099-02-01' }),
+    trip('window-first', { departDate: '2099-01-02' }),
+    trip('window-sunday', { departDate: '2099-01-04', mode: 'flight', durationMin: 120 }),
+    trip('window-monday', { departDate: '2099-01-05' }),
+    trip('window-last', { departDate: '2099-01-31', durationMin: 0 }),
   ];
-  const f = fixture(trips), ranking = rankedNames(f);
-  await f.choose('趋势范围：', '最近 1 个月');
-  assert.deepEqual(Array.from(f.sheets.at(-1).actions, item => item.label), ['最近 1 个月', '最近 3 个月', '12 个月']);
-  visible(f.detail, '周度趋势', '周度明细', '趋势范围：最近 1 个月', '图示 4 次行程',
-    '02/01–02/04', '02/05–02/11', '02/12–02/18', '02/19–02/25', '02/26–02/29');
-  assert.deepEqual(chartColumns(f).map(column => column.props.key), ['2024-02-01', '2024-02-05', '2024-02-12', '2024-02-19', '2024-02-26']);
+  const f = fixture(trips);
+  await f.choose('趋势范围：', '最近 30 日');
+  const ranking = rankedNames(f);
+  assert.deepEqual(Array.from(f.sheets.at(-1).actions, item => item.label), ['最近 30 日', '最近 90 日', '12 个月']);
+  visible(f.detail, '周度趋势', '周度明细', '趋势范围：最近 30 日', '图示 4 次行程',
+    '01/02–01/04', '01/05–01/11', '01/12–01/18', '01/19–01/25', '01/26–01/31');
+  assert.deepEqual(chartColumns(f).map(column => column.props.key), ['2099-01-02', '2099-01-05', '2099-01-12', '2099-01-19', '2099-01-26']);
   assert.deepEqual(chartColumns(f).map(column => Number(f.texts(column)[0])), [2, 1, 0, 0, 1]);
-  assert.ok(f.detail.texts().some(text => text.startsWith('2024-02-01 — 2024-02-29。')));
-  assert.ok(f.detail.texts().some(text => text.startsWith('最多出行：2024-02-01 至 2024-02-04')));
+  assert.ok(f.detail.texts().some(text => text.startsWith('2099-01-02 — 2099-01-31。')));
+  assert.ok(f.detail.texts().some(text => text.startsWith('最多出行：2099-01-02 至 2099-01-04')));
   for (const [index, column] of chartColumns(f).entries()) {
-    const ends = ['04', '11', '18', '25', '29'];
-    assert.ok(column.props.accessibilityLabel.startsWith(`${column.props.key} 至 2024-02-${ends[index]}：`));
+    const ends = ['04', '11', '18', '25', '31'];
+    assert.ok(column.props.accessibilityLabel.startsWith(`${column.props.key} 至 2099-01-${ends[index]}：`));
     const detail = f.detail.nodes().find(node => node.props.key === `detail-${column.props.key}`);
-    assert.ok(detail.props.accessibilityLabel.startsWith(`${column.props.key} 至 2024-02-${ends[index]}：`));
+    assert.ok(detail.props.accessibilityLabel.startsWith(`${column.props.key} 至 2099-01-${ends[index]}：`));
     const bars = f.nodes(column).filter(node => node.type === 'Rectangle');
     assert.equal(bars.reduce((sum, bar) => sum + bar.props.frame.height, 0), [122, 61, 0, 0, 61][index]);
+    assert.equal(f.texts(column).at(-1), column.props.key.slice(5).replace('-', '/'), '30-day charts label every week');
   }
-  statistic(f, '累计行程', '6 次');
+  statistic(f, '累计行程', '4 次');
   assert.deepEqual(rankedNames(f), ranking);
   await f.choose('图表：', '累计时长');
   visible(f.detail, '图示 4 次行程', '2 次 · 3时 · 1时30分');
   assert.ok(f.detail.texts().some(text => text.includes('已知 3 次 / 4 次，缺少 1 次')));
   assert.deepEqual(chartColumns(f).map(column => f.nodes(column).filter(node => node.type === 'Rectangle').reduce((sum, bar) => sum + bar.props.frame.height, 0)), [122, 60 / 180 * 122, 0, 0, 0]);
-  await f.choose('年份：', '2024 年');
-  statistic(f, '累计行程', '5 次');
+  await f.choose('年份：', '2099 年');
+  statistic(f, '累计行程', '4 次');
   await f.choose('出行方式：', '航班');
   visible(f.detail, '图示 1 次行程');
   statistic(f, '累计行程', '1 次');
@@ -527,13 +539,13 @@ test('one-month weekly UI clips leap-month boundaries, keeps zero weeks, and fil
 test('cross-year weekly chart exposes clipped dates and legacy monthly breakdown stays compatible', () => {
   const f = fixture();
   const columns = chartColumns(f);
-  assert.equal(columns.length, 14);
-  assert.ok(columns[0].props.accessibilityLabel.startsWith('2098-11-01 至 2098-11-02：0 次'));
-  assert.ok(columns[9].props.accessibilityLabel.startsWith('2098-12-29 至 2099-01-04：2 次'));
+  assert.equal(columns.length, 13);
+  assert.ok(columns[0].props.accessibilityLabel.startsWith('2098-11-03 至 2098-11-09：0 次'));
+  assert.ok(columns[8].props.accessibilityLabel.startsWith('2098-12-29 至 2099-01-04：2 次'));
   assert.ok(columns.at(-1).props.accessibilityLabel.startsWith('2099-01-26 至 2099-01-31：0 次'));
-  assert.deepEqual(columns.map(column => f.texts(column).at(-1)), ['11/01', '', '11/10', '', '11/24', '', '12/08', '', '12/22', '', '01/05', '', '01/19', '']);
-  visible(f.detail, '11/01–11/02', '12/29–01/04', '01/26–01/31');
-  assert.ok(f.detail.texts().some(text => text.startsWith('2098-11-01 — 2099-01-31。')));
+  assert.deepEqual(columns.map(column => f.texts(column).at(-1)), ['11/03', '', '11/17', '', '12/01', '', '12/15', '', '12/29', '', '01/12', '', '01/26']);
+  visible(f.detail, '11/03–11/09', '12/29–01/04', '01/26–01/31');
+  assert.ok(f.detail.texts().some(text => text.startsWith('2098-11-03 — 2099-01-31。')));
   const trips = [trip('legacy')];
   const pure = f.mount({ type: f.exports.TripStatisticsContent, props: {
     insights: f.exports.archiveInsights(trips, { trendMonths: 3 }),
@@ -542,6 +554,70 @@ test('cross-year weekly chart exposes clipped dates and legacy monthly breakdown
   } }, true);
   visible(pure, '月度趋势', '月度明细', '1 次 · 1时 · 1时');
   assert.equal(pure.nodes().filter(node => node.type === 'VStack' && /^\d{4}-\d\d$/.test(node.props.key || '')).length, 3);
+});
+test('actual 30 and 90 day switches scope all statistics and exclude future records while 12 months stays monthly', async () => {
+  const trips = [
+    trip('today', { departDate: '2099-01-31', durationMin: 30, fromPlace: '今日甲', toPlace: '今日乙' }),
+    trip('thirty', { departDate: '2099-01-02', durationMin: 60, fromPlace: '三十甲', toPlace: '三十乙' }),
+    trip('ninety', { departDate: '2098-12-31', durationMin: 90, fromPlace: '九十甲', toPlace: '九十乙' }),
+    trip('outside', { departDate: '2098-11-02', durationMin: 120, fromPlace: '窗口外甲', toPlace: '窗口外乙' }),
+    trip('future', { departDate: '2099-02-01', durationMin: 150, fromPlace: '未来甲', toPlace: '未来乙' }),
+  ];
+  const f = fixture(trips);
+  const routeText = () => f.texts(statsBlock(f, '常用路线')).join('|');
+  visible(f.detail, '趋势范围：最近 90 日', '图示 3 次行程', '2098-11-03 — 2099-01-31。');
+  statistic(f, '累计行程', '3 次'); statistic(f, '累计时长', '3 小时'); statistic(f, '最长行程', '1 小时 30 分钟');
+  statistic(f, '出行天数', '3 天');
+  visible(f.detail, '已知时长 3 次 · 缺少时长 0 次');
+  assert.ok(f.detail.texts().some(text => text.includes('最近 90 日为包含今天的滚动窗口') && text.includes('未来及窗口外行程均不计入本页任何统计')));
+  assert.equal(routeText().includes('窗口外甲'), false); assert.equal(routeText().includes('未来甲'), false);
+  await f.choose('趋势范围：', '最近 30 日');
+  visible(f.detail, '趋势范围：最近 30 日', '图示 2 次行程', '2099-01-02 — 2099-01-31。');
+  statistic(f, '累计行程', '2 次'); statistic(f, '累计时长', '1 小时 30 分钟'); statistic(f, '最长行程', '1 小时');
+  statistic(f, '出行天数', '2 天');
+  visible(f.detail, '已知时长 2 次 · 缺少时长 0 次');
+  assert.equal(routeText().includes('九十甲'), false); assert.equal(routeText().includes('未来甲'), false);
+  await f.choose('趋势范围：', '12 个月');
+  visible(f.detail, '月度趋势', '月度明细', '趋势范围：12 个月', '图示 5 次行程');
+  statistic(f, '累计行程', '5 次'); statistic(f, '累计时长', '7 小时 30 分钟'); statistic(f, '最长行程', '2 小时 30 分钟');
+  visible(f.detail, '已知时长 5 次 · 缺少时长 0 次');
+  assert.equal(chartColumns(f).length, 12);
+  assert.ok(routeText().includes('窗口外甲') && routeText().includes('未来甲'));
+  assert.ok(f.detail.texts().some(text => text.includes('包含手动归档的未来行程')));
+});
+test('rolling charts use exact deterministic dates and retain zero-height weeks with range-specific axes', async () => {
+  const f = fixture([trip('last', { departDate: '2099-01-31' })]);
+  const expected90 = ['2098-11-03', '2098-11-10', '2098-11-17', '2098-11-24', '2098-12-01', '2098-12-08', '2098-12-15', '2098-12-22', '2098-12-29', '2099-01-05', '2099-01-12', '2099-01-19', '2099-01-26'];
+  assert.deepEqual(chartColumns(f).map(column => column.props.key), expected90);
+  assert.deepEqual(chartColumns(f).map(column => Number(f.texts(column)[0])), [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
+  assert.deepEqual(chartColumns(f).map(column => f.texts(column).at(-1)), ['11/03', '', '11/17', '', '12/01', '', '12/15', '', '12/29', '', '01/12', '', '01/26']);
+  for (const [index, column] of chartColumns(f).entries()) {
+    const bar = column.props.children.flat(Infinity)[1].props.children.flat(Infinity)[0];
+    assert.equal(bar.props.frame.height, index === 12 ? 122 : 0);
+    assert.equal(bar.props.frame.width, 10);
+    const axis = column.props.children.flat(Infinity)[2];
+    assert.equal(axis.props.font, 9); assert.equal(axis.props.frame.width, 30);
+  }
+  let details = f.nodes(trendBlock(f)).filter(node => node.props.key?.startsWith('detail-'));
+  assert.equal(details.length, 13);
+  assert.ok(details[0].props.accessibilityLabel.startsWith('2098-11-03 至 2098-11-09：0 次'));
+  assert.ok(details.at(-1).props.accessibilityLabel.startsWith('2099-01-26 至 2099-01-31：1 次'));
+  await f.choose('趋势范围：', '最近 30 日');
+  const expected30 = ['2099-01-02', '2099-01-05', '2099-01-12', '2099-01-19', '2099-01-26'];
+  assert.deepEqual(chartColumns(f).map(column => column.props.key), expected30);
+  assert.deepEqual(chartColumns(f).map(column => Number(f.texts(column)[0])), [0, 0, 0, 0, 1]);
+  assert.deepEqual(chartColumns(f).map(column => f.texts(column).at(-1)), ['01/02', '01/05', '01/12', '01/19', '01/26']);
+  for (const [index, column] of chartColumns(f).entries()) {
+    const bar = column.props.children.flat(Infinity)[1].props.children.flat(Infinity)[0];
+    assert.equal(bar.props.frame.height, index === 4 ? 122 : 0);
+    assert.equal(bar.props.frame.width, 16);
+    const axis = column.props.children.flat(Infinity)[2];
+    assert.equal(axis.props.font, 10); assert.equal(axis.props.frame.width, undefined);
+  }
+  details = f.nodes(trendBlock(f)).filter(node => node.props.key?.startsWith('detail-'));
+  assert.equal(details.length, 5);
+  assert.ok(details[0].props.accessibilityLabel.startsWith('2099-01-02 至 2099-01-04：0 次'));
+  assert.ok(details.at(-1).props.accessibilityLabel.startsWith('2099-01-26 至 2099-01-31：1 次'));
 });
 test('statistics Tab receives live parent records and standalone props honor title and optional close', () => {
   const f = fixture();

@@ -21,7 +21,13 @@ export type ArchiveStatistics = {
   uniquePlaceCount: number
 }
 
-export type ArchiveInsightsFilter = { year?: number; mode?: "all" | TripMode; trendMonths?: 1 | 3 | 12 }
+export type ArchiveInsightsFilter = {
+  year?: number
+  mode?: "all" | TripMode
+  trendMonths?: 1 | 3 | 12
+  trendDays?: 30 | 90
+  today?: string
+}
 
 export type ArchiveTrendDimension = "departure" | "arrival" | "code"
 
@@ -78,7 +84,7 @@ function placeName(mode: TripMode, value: unknown): string {
   return /^(?:[-—–?？]+|未知|未识别|待补(?:全)?)$/.test(name) ? "" : name
 }
 
-function departureDate(value: unknown): { day: string; year: number; monthIndex: number } | null {
+function departureDate(value: unknown): { day: string; year: number; monthIndex: number; ordinal: number } | null {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
   const [year, month, day] = value.split("-").map(Number)
   // UTC round-trips calendar dates, including years below 100, independently of the device zone.
@@ -86,7 +92,12 @@ function departureDate(value: unknown): { day: string; year: number; monthIndex:
   date.setUTCHours(0, 0, 0, 0)
   date.setUTCFullYear(year, month - 1, day)
   if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null
-  return { day: value, year, monthIndex: year * 12 + month - 1 }
+  return { day: value, year, monthIndex: year * 12 + month - 1, ordinal: date.getTime() / 86400000 }
+}
+
+function localCalendarDay(): string {
+  const date = new Date()
+  return `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`
 }
 
 export function archiveStatistics(records: TripRecord[]): ArchiveStatistics {
@@ -131,19 +142,45 @@ function archiveSelection(records: TripRecord[], filter: ArchiveInsightsFilter) 
   }))
   const selectedYear = filter.year ?? null
   const selectedMode = filter.mode ?? "all"
-  const filtered = archived.filter(({ trip, date }) =>
-    (selectedMode === "all" || trip.mode === selectedMode)
-    && (selectedYear === null || date?.year === selectedYear))
-  const months: ArchiveInsights["months"] = []
-  let latestMonth: number | null = null
-  for (const { date } of filtered) {
-    if (date && (latestMonth === null || date.monthIndex > latestMonth)) latestMonth = date.monthIndex
+  const trendDays = filter.trendDays
+  let dayStart: string | null = null
+  let dayEnd: string | null = null
+  let firstMonth: number | null = null
+  let monthCount = 0
+  let filtered: typeof archived
+  if (trendDays !== undefined) {
+    const today = departureDate(filter.today) ?? departureDate(localCalendarDay())!
+    let start = today.ordinal - trendDays + 1
+    let end = today.ordinal
+    if (selectedYear !== null) {
+      start = Math.max(start, calendarDay(selectedYear, 0, 1))
+      end = Math.min(end, calendarDay(selectedYear, 11, 31))
+    }
+    if (start <= end) {
+      dayStart = isoDay(start)
+      dayEnd = isoDay(end)
+      firstMonth = departureDate(dayStart)!.monthIndex
+      monthCount = departureDate(dayEnd)!.monthIndex - firstMonth + 1
+    }
+    filtered = archived.filter(({ trip, date }) =>
+      (selectedMode === "all" || trip.mode === selectedMode)
+      && dayStart !== null && dayEnd !== null && date !== null
+      && date.day >= dayStart && date.day <= dayEnd)
+  } else {
+    filtered = archived.filter(({ trip, date }) =>
+      (selectedMode === "all" || trip.mode === selectedMode)
+      && (selectedYear === null || date?.year === selectedYear))
+    let latestMonth: number | null = null
+    for (const { date } of filtered) {
+      if (date && (latestMonth === null || date.monthIndex > latestMonth)) latestMonth = date.monthIndex
+    }
+    const trendMonths = filter.trendMonths ?? 12
+    firstMonth = trendMonths !== 12
+      ? latestMonth === null ? null : Math.max(selectedYear === null ? 0 : selectedYear * 12, latestMonth - trendMonths + 1)
+      : selectedYear !== null ? selectedYear * 12 : latestMonth === null ? null : Math.max(0, latestMonth - 11)
+    monthCount = firstMonth === null ? 0 : trendMonths === 12 && selectedYear !== null ? 12 : latestMonth === null ? 0 : latestMonth - firstMonth + 1
   }
-  const trendMonths = filter.trendMonths ?? 12
-  const firstMonth = trendMonths !== 12
-    ? latestMonth === null ? null : Math.max(selectedYear === null ? 0 : selectedYear * 12, latestMonth - trendMonths + 1)
-    : selectedYear !== null ? selectedYear * 12 : latestMonth === null ? null : Math.max(0, latestMonth - 11)
-  const monthCount = firstMonth === null ? 0 : trendMonths === 12 && selectedYear !== null ? 12 : latestMonth === null ? 0 : latestMonth - firstMonth + 1
+  const months: ArchiveInsights["months"] = []
   if (firstMonth !== null) {
     for (let offset = 0; offset < monthCount; offset += 1) {
       const index = firstMonth + offset
@@ -155,7 +192,7 @@ function archiveSelection(records: TripRecord[], filter: ArchiveInsightsFilter) 
       })
     }
   }
-  return { archived, filtered, selectedYear, selectedMode, firstMonth, months }
+  return { archived, filtered, selectedYear, selectedMode, firstMonth, months, dayStart, dayEnd, trendDays }
 }
 
 export function archiveInsights(records: TripRecord[], filter: ArchiveInsightsFilter = {}): ArchiveInsights {
@@ -319,15 +356,24 @@ export function archiveTrendTimeline(
   dimension: ArchiveTrendDimension = "departure",
 ): ArchiveTrendTimeline {
   const selection = archiveSelection(records, filter)
-  const granularity = filter.trendMonths === 1 || filter.trendMonths === 3 ? "week" : "month"
+  const rolling = selection.trendDays !== undefined
+  const granularity = rolling || filter.trendMonths === 1 || filter.trendMonths === 3 ? "week" : "month"
   const periods: ArchiveTrendTimeline["periods"] = []
-  const first = selection.months[0]?.month
-  const last = selection.months.at(-1)?.month
-  if (!first || !last) return { granularity, startDate: null, endDate: null, periods, series: [] }
-  const [firstYear, firstMonth] = first.split("-").map(Number)
-  const [lastYear, lastMonth] = last.split("-").map(Number)
-  const start = calendarDay(firstYear, firstMonth - 1, 1)
-  const end = calendarDay(lastYear, lastMonth, 0)
+  let start: number
+  let end: number
+  if (rolling) {
+    if (!selection.dayStart || !selection.dayEnd) return { granularity, startDate: null, endDate: null, periods, series: [] }
+    start = departureDate(selection.dayStart)!.ordinal
+    end = departureDate(selection.dayEnd)!.ordinal
+  } else {
+    const first = selection.months[0]?.month
+    const last = selection.months.at(-1)?.month
+    if (!first || !last) return { granularity, startDate: null, endDate: null, periods, series: [] }
+    const [firstYear, firstMonth] = first.split("-").map(Number)
+    const [lastYear, lastMonth] = last.split("-").map(Number)
+    start = calendarDay(firstYear, firstMonth - 1, 1)
+    end = calendarDay(lastYear, lastMonth, 0)
+  }
   const addPeriod = (key: string, from: number, to: number) => periods.push({
     key, startDate: isoDay(from), endDate: isoDay(to), total: 0, rail: 0, flight: 0,
     totalMinutes: 0, knownDurationCount: 0, unknownDurationCount: 0, segments: [],

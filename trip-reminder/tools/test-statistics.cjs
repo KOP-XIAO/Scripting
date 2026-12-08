@@ -823,4 +823,255 @@ test("timeline keeps frozen duplicate inputs and recomputes after edits deletion
   assert.equal(JSON.stringify(records), before)
 })
 
+test("rolling 30 and 90 day windows have exact starts and clipped Monday-Sunday weeks", () => {
+  const today = "2026-12-08"
+  const records = [trip({ id: "start", departDate: "2026-11-09" }), trip({ id: "end", departDate: "2026-12-08" })]
+  for (const [trendDays, startDate, periodCount, monthKeys] of [
+    [30, "2026-11-09", 5, ["2026-11", "2026-12"]],
+    [90, "2026-09-10", 14, ["2026-09", "2026-10", "2026-11", "2026-12"]],
+  ]) {
+    const filter = { trendDays, today }
+    const result = assertTimelineConserved(records, filter)
+    assert.deepEqual([result.granularity, result.startDate, result.endDate, result.periods.length], ["week", startDate, today, periodCount])
+    assert.deepEqual(archiveInsights(records, filter).months.map(m => m.month), monthKeys)
+    for (let i = 1; i < result.periods.length; i++) {
+      assert.equal(new Date(result.periods[i].startDate).getUTCDay(), 1)
+      assert.equal(Date.parse(result.periods[i].startDate) - Date.parse(result.periods[i - 1].endDate), 86400000)
+    }
+  }
+  const thirty = archiveTrendTimeline(records, { trendDays: 30, today })
+  assert.deepEqual(thirty.periods.map(p => [p.startDate, p.endDate, p.total]), [
+    ["2026-11-09", "2026-11-15", 1],
+    ["2026-11-16", "2026-11-22", 0],
+    ["2026-11-23", "2026-11-29", 0],
+    ["2026-11-30", "2026-12-06", 0],
+    ["2026-12-07", "2026-12-08", 1],
+  ])
+  const ninety = archiveTrendTimeline(records, { trendDays: 90, today })
+  assert.deepEqual([ninety.periods[0].startDate, ninety.periods[0].endDate], ["2026-09-10", "2026-09-13"])
+  assert.deepEqual([ninety.periods.at(-1).startDate, ninety.periods.at(-1).endDate], ["2026-12-07", "2026-12-08"])
+})
+
+test("rolling records include exact endpoints and exclude earlier future invalid and active trips", () => {
+  const records = [
+    trip({ id: "before90", departDate: "2026-09-09", durationMin: 1, fromPlace: "BEFORE90" }),
+    trip({ id: "start90", departDate: "2026-09-10", durationMin: 2, fromPlace: "START90" }),
+    trip({ id: "before30", departDate: "2026-11-08", durationMin: 4, fromPlace: "BEFORE30" }),
+    trip({ id: "start30", departDate: "2026-11-09", durationMin: 8, fromPlace: "START30" }),
+    trip({ id: "end", mode: "flight", departDate: "2026-12-08", durationMin: 16, fromPlace: "END" }),
+    trip({ id: "future", departDate: "2026-12-09", durationMin: 32, fromPlace: "FUTURE" }),
+    trip({ id: "invalid", departDate: "2026-11-31", durationMin: 64, fromPlace: "INVALID" }),
+    trip({ id: "active", departDate: "2026-11-10", durationMin: 128, fromPlace: "ACTIVE", archivedAt: undefined }),
+  ]
+  for (const [trendDays, total, totalMinutes, rail, flight, activeDays] of [
+    [30, 2, 24, 1, 1, 2], [90, 4, 30, 3, 1, 4],
+  ]) {
+    const filter = { trendDays, today: "2026-12-08" }
+    const insights = archiveInsights(records, filter)
+    assert.deepEqual([insights.summary.total, insights.summary.totalMinutes, insights.summary.rail, insights.summary.flight, insights.activeDays],
+      [total, totalMinutes, rail, flight, activeDays])
+    assert.equal(insights.invalidDateCount, 0)
+    assert.equal(insights.months.reduce((n, m) => n + m.total, 0), total)
+    assert.equal(insights.months.reduce((n, m) => n + m.totalMinutes, 0), totalMinutes)
+    const timeline = assertTimelineConserved(records, filter)
+    assert.equal(timeline.periods.reduce((n, p) => n + p.total, 0), total)
+    assert.ok(!timeline.series.some(s => /BEFORE90|FUTURE|INVALID|ACTIVE/.test(s.label)))
+    if (trendDays === 30) assert.ok(!timeline.series.some(s => /START90/.test(s.label)))
+  }
+})
+
+test("rolling summary routes averages places and diagnostics use only scoped records", () => {
+  const records = [
+    trip({ id: "known", departDate: "2026-12-01", fromPlace: "A", toPlace: "B", durationMin: 60 }),
+    trip({ id: "unknown", departDate: "2026-12-08", fromPlace: "A", toPlace: "C", durationMin: 0, departTime: "", arriveTime: "" }),
+    trip({ id: "flight", mode: "flight", departDate: "2026-11-09", fromPlace: "D", toPlace: "E", durationMin: 120 }),
+    trip({ id: "missing", departDate: "2026-12-02", fromPlace: "未知", toPlace: "未知", durationMin: 30 }),
+    trip({ id: "old", departDate: "2026-11-08", fromPlace: "OLD", toPlace: "OLD", durationMin: 9999 }),
+    trip({ id: "future", departDate: "2026-12-09", fromPlace: "FUTURE", toPlace: "FUTURE", durationMin: 9999 }),
+    trip({ id: "invalid", departDate: "2026-11-31", fromPlace: "BAD", toPlace: "BAD", durationMin: 9999 }),
+  ]
+  const filter = { trendDays: 30, trendMonths: 12, today: "2026-12-08" }
+  const insights = archiveInsights(records, filter)
+  assert.deepEqual([insights.summary.total, insights.summary.rail, insights.summary.flight], [4, 3, 1])
+  assert.deepEqual([insights.summary.totalMinutes, insights.summary.knownDurationCount, insights.summary.unknownDurationCount], [210, 3, 1])
+  assert.equal(insights.summary.uniquePlaceCount, 5)
+  assert.equal(insights.averageMinutes, 70)
+  assert.equal(insights.longest.id, "flight")
+  assert.equal(insights.activeDays, 4)
+  assert.equal(insights.invalidDateCount, 0)
+  assert.equal(insights.missingRouteCount, 1)
+  assert.equal(insights.routes.length, 3)
+  assert.ok(insights.routes.every(r => !/OLD|FUTURE|BAD/.test(`${r.from}${r.to}`)))
+  assert.ok(insights.summary.places.every(p => !/OLD|FUTURE|BAD/.test(p.name)))
+  assert.equal(insights.months.reduce((n, m) => n + m.total, 0), 4)
+  assert.equal(insights.months.reduce((n, m) => n + m.totalMinutes, 0), 210)
+  assert.equal(archiveTrendBreakdown(records, filter).series.reduce((n, s) => n + s.totalMinutes, 0), 210)
+})
+
+test("rolling cross-year ranges and selected-year clamps aggregate only in-window days", () => {
+  const records = [
+    trip({ id: "before", departDate: "2025-12-11", durationMin: 1 }),
+    trip({ id: "start", departDate: "2025-12-12", durationMin: 2 }),
+    trip({ id: "yearEnd", departDate: "2025-12-31", durationMin: 4 }),
+    trip({ id: "yearStart", mode: "flight", departDate: "2026-01-01", durationMin: 8 }),
+    trip({ id: "end", departDate: "2026-01-10", durationMin: 16 }),
+    trip({ id: "future", departDate: "2026-01-11", durationMin: 32 }),
+  ]
+  const base = { trendDays: 30, today: "2026-01-10" }
+  const all = archiveInsights(records, base)
+  assert.deepEqual([all.summary.total, all.summary.totalMinutes], [4, 30])
+  assert.deepEqual(all.months.map(m => [m.month, m.total, m.totalMinutes]), [["2025-12", 2, 6], ["2026-01", 2, 24]])
+  const timeline = assertTimelineConserved(records, base)
+  assert.deepEqual([timeline.startDate, timeline.endDate, timeline.periods.length], ["2025-12-12", "2026-01-10", 5])
+  assert.deepEqual([timeline.periods[0].startDate, timeline.periods[0].endDate], ["2025-12-12", "2025-12-14"])
+  const previous = archiveInsights(records, { ...base, year: 2025 })
+  assert.deepEqual([previous.summary.total, previous.summary.totalMinutes], [2, 6])
+  assert.deepEqual(previous.months.map(m => m.month), ["2025-12"])
+  assert.deepEqual([archiveTrendTimeline(records, { ...base, year: 2025 }).startDate, archiveTrendTimeline(records, { ...base, year: 2025 }).endDate],
+    ["2025-12-12", "2025-12-31"])
+  const current = archiveInsights(records, { ...base, year: 2026 })
+  assert.deepEqual([current.summary.total, current.summary.totalMinutes], [2, 24])
+  assert.deepEqual(current.months.map(m => m.month), ["2026-01"])
+  assert.deepEqual([archiveTrendTimeline(records, { ...base, year: 2026 }).startDate, archiveTrendTimeline(records, { ...base, year: 2026 }).endDate],
+    ["2026-01-01", "2026-01-10"])
+  assert.deepEqual(all.years, [2026, 2025])
+  assert.deepEqual(archiveTrendTimeline(records, { ...base, year: 2024 }), {
+    granularity: "week", startDate: null, endDate: null, periods: [], series: [],
+  })
+})
+
+test("rolling mode and empty-year clamps preserve all archived years and empty contracts", () => {
+  const records = [
+    trip({ id: "old", departDate: "2025-12-31", durationMin: 1 }),
+    trip({ id: "start", departDate: "2026-11-09", durationMin: 2 }),
+    trip({ id: "flight", mode: "flight", departDate: "2026-11-10", durationMin: 4 }),
+    trip({ id: "end", departDate: "2026-12-08", durationMin: 8 }),
+    trip({ id: "future", mode: "flight", departDate: "2099-01-01", durationMin: 16 }),
+    trip({ id: "invalid", departDate: "bad", durationMin: 32 }),
+  ]
+  const base = { trendDays: 30, today: "2026-12-08" }
+  const all = archiveInsights(records, base)
+  assert.deepEqual([all.summary.total, all.summary.totalMinutes], [3, 14])
+  assert.deepEqual(all.years, [2099, 2026, 2025])
+  assert.deepEqual([archiveInsights(records, { ...base, mode: "rail" }).summary.total,
+    archiveInsights(records, { ...base, mode: "flight" }).summary.total], [2, 1])
+  assert.deepEqual(archiveInsights(records, { ...base, year: 2026 }).summary, all.summary)
+  for (const year of [2025, 2027]) {
+    const insights = archiveInsights(records, { ...base, year })
+    assert.equal(insights.summary.total, 0)
+    assert.deepEqual(insights.months, [])
+    assert.deepEqual(insights.years, all.years)
+    assert.deepEqual(archiveTrendBreakdown(records, { ...base, year }), { dimension: "departure", months: [], series: [] })
+    assert.deepEqual(archiveTrendTimeline(records, { ...base, year }), {
+      granularity: "week", startDate: null, endDate: null, periods: [], series: [],
+    })
+  }
+  const noMatches = archiveTrendTimeline([records[0]], { ...base, mode: "flight" })
+  assert.deepEqual([noMatches.startDate, noMatches.endDate, noMatches.periods.length], ["2026-11-09", "2026-12-08", 5])
+  assert.ok(noMatches.periods.every(p => p.total === 0 && p.segments.length === 0))
+})
+
+test("rolling valid today never reads the clock and is stable across DST and time zones", () => {
+  const records = [
+    trip({ id: "start30", departDate: "2026-11-09", fromPlace: "A", durationMin: 10 }),
+    trip({ id: "dst", departDate: "2026-11-28", fromPlace: "B", durationMin: 20 }),
+    trip({ id: "end", departDate: "2026-12-08", fromPlace: "C", durationMin: 0, departTime: "", arriveTime: "" }),
+    trip({ id: "october", departDate: "2026-10-25", fromPlace: "D", durationMin: 40 }),
+    trip({ id: "start90", departDate: "2026-09-10", fromPlace: "E", durationMin: 50 }),
+    trip({ id: "future", departDate: "2026-12-09", fromPlace: "F", durationMin: 60 }),
+  ]
+  const filters = [{ trendDays: 30, today: "2026-12-08" }, { trendDays: 90, today: "2026-12-08" }]
+  const originalTZ = process.env.TZ
+  const RealDate = global.Date
+  global.Date = class extends RealDate {
+    constructor(...args) { assert.ok(args.length > 0, "valid today must not read the current date"); super(...args) }
+    static now() { throw new Error("valid today must not read the current time") }
+  }
+  try {
+    process.env.TZ = "UTC"
+    const expected = filters.map(filter => ({
+      insights: archiveInsights(records, filter),
+      breakdowns: ["departure", "arrival", "code"].map(dimension => archiveTrendBreakdown(records, filter, dimension)),
+      timeline: archiveTrendTimeline(records, filter),
+    }))
+    for (const zone of ["America/New_York", "Asia/Shanghai", "Pacific/Apia"]) {
+      process.env.TZ = zone
+      filters.forEach((filter, i) => assert.deepEqual({
+        insights: archiveInsights(records, filter),
+        breakdowns: ["departure", "arrival", "code"].map(dimension => archiveTrendBreakdown(records, filter, dimension)),
+        timeline: archiveTrendTimeline(records, filter),
+      }, expected[i], zone))
+    }
+  } finally {
+    global.Date = RealDate
+    if (originalTZ === undefined) delete process.env.TZ
+    else process.env.TZ = originalTZ
+  }
+})
+
+test("rolling timelines conserve counts minutes coverage and grouping in every dimension", () => {
+  const records = ["A", "A", "B", "B", "C", "C", "D", "D", "E", "F", "未知"].map((fromPlace, i) =>
+    trip({ id: `p${i}`, fromPlace, toPlace: fromPlace, code: fromPlace, departDate: i % 2 ? "2026-12-07" : "2026-12-08",
+      durationMin: i < 8 ? 10 : i === 8 ? 5000 : 0, departTime: "", arriveTime: "" }))
+  records.push(
+    trip({ id: "flight", mode: "flight", departDate: "2026-11-09", fromPlace: "FLIGHT", durationMin: 20 }),
+    trip({ id: "legacy", mode: "legacy", departDate: "2026-12-06", durationMin: 0, departTime: "", arriveTime: "" }),
+    trip({ id: "night", departDate: "2026-12-05", fromPlace: "NIGHT", durationMin: 0, departTime: "23:40", arriveTime: "00:20" }),
+    trip({ id: "multi", departDate: "2026-12-04", fromPlace: "MULTI", durationMin: 2955 }),
+    trip({ id: "old", departDate: "2026-01-01", fromPlace: "OLD", durationMin: 9999 }),
+    trip({ id: "future", departDate: "2026-12-09", fromPlace: "FUTURE", durationMin: 9999 }),
+    trip({ id: "invalid", departDate: "2026-11-31", fromPlace: "INVALID", durationMin: 9999 }),
+    trip({ id: "active", departDate: "2026-12-08", fromPlace: "ACTIVE", durationMin: 9999, archivedAt: undefined }),
+  )
+  for (const trendDays of [30, 90]) {
+    for (const mode of ["all", "rail", "flight"]) {
+      for (const year of [undefined, 2026, 2025]) {
+        for (const dimension of ["departure", "arrival", "code"]) {
+          const filter = { trendDays, today: "2026-12-08", mode, year }
+          assertConserved(records, filter, dimension)
+          assertTimelineConserved(records, filter, dimension)
+        }
+      }
+    }
+  }
+  const filter = { trendDays: 30, today: "2026-12-08" }
+  const result = assertTimelineConserved(records, filter)
+  assert.deepEqual(result.series.map(s => s.key), ["rail:A", "rail:B", "rail:C", "rail:D", "other", "unknown"])
+  assert.equal(result.periods.reduce((n, p) => n + p.total, 0), archiveInsights(records, filter).summary.total)
+  assert.deepEqual(result, archiveTrendTimeline([...records].reverse(), filter))
+})
+
+test("rolling production fallback uses the current local calendar day without Date.now", () => {
+  const originalTZ = process.env.TZ
+  const RealDate = global.Date
+  global.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : ["2026-12-08T00:30:00+08:00"])) }
+    static now() { throw new Error("local calendar day must not use Date.now") }
+  }
+  try {
+    process.env.TZ = "Asia/Singapore"
+    const thirty = archiveTrendTimeline([], { trendDays: 30 })
+    assert.deepEqual([thirty.startDate, thirty.endDate, thirty.periods.length], ["2026-11-09", "2026-12-08", 5])
+    const ninety = archiveTrendTimeline([], { trendDays: 90 })
+    assert.deepEqual([ninety.startDate, ninety.endDate, ninety.periods.length], ["2026-09-10", "2026-12-08", 14])
+    assert.deepEqual(archiveInsights([], { trendDays: 90 }).months.map(m => m.month), ["2026-09", "2026-10", "2026-11", "2026-12"])
+  } finally {
+    global.Date = RealDate
+    if (originalTZ === undefined) delete process.env.TZ
+    else process.env.TZ = originalTZ
+  }
+})
+
+test("today without trendDays leaves every legacy month window byte-for-byte compatible", () => {
+  const records = [trip({ departDate: "2024-12-01" }), trip({ mode: "flight", departDate: "2025-01-01" }),
+    trip({ departDate: "2025-03-01", fromPlace: "LATEST" }), trip({ departDate: "bad", fromPlace: "UNDATED" })]
+  for (const filter of [{}, { trendMonths: 1 }, { trendMonths: 3 }, { trendMonths: 12 }]) {
+    assert.deepEqual(archiveInsights(records, { ...filter, today: "2026-12-08" }), archiveInsights(records, filter))
+    for (const dimension of ["departure", "arrival", "code"]) {
+      assert.deepEqual(archiveTrendBreakdown(records, { ...filter, today: "2026-12-08" }, dimension), archiveTrendBreakdown(records, filter, dimension))
+      assert.deepEqual(archiveTrendTimeline(records, { ...filter, today: "2026-12-08" }, dimension), archiveTrendTimeline(records, filter, dimension))
+    }
+  }
+})
+
 console.log(`Archive statistics: ${count} tests passed`)
