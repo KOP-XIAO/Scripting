@@ -131,6 +131,15 @@ function rankedNames(f) {
   const section = statsBlock(f, '常用车站与机场');
   return section.props.children.flat(Infinity).filter(node => node?.type === 'HStack' && node.props.key).map(node => f.texts(node));
 }
+function expandMore(f) {
+  const toggle = f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title === '时长、完整度与统计说明');
+  assert.ok(toggle, 'secondary analysis must have a native expansion control');
+  if (!toggle.props.value) { toggle.props.onChanged(true); f.detail.render(); }
+}
+function expandPeriods(f) {
+  const toggle = f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title.startsWith('展开全部 '));
+  if (toggle && !toggle.props.value) { toggle.props.onChanged(true); f.detail.render(); }
+}
 test('actual archive navigation propagates light/dark themes and detail reads latest saved edits and deletes', () => {
   for (const themeKey of ['ticket', 'midnight']) {
     const f = fixture(records(), themeKey), theme = f.exports.THEMES[themeKey];
@@ -153,6 +162,7 @@ test('actual archive navigation propagates light/dark themes and detail reads la
 });
 test('year and mode action sheets change actual totals, duration, trend and rankings independently', async () => {
   const f = fixture();
+  expandMore(f);
   await f.choose('趋势范围：', '12 个月');
   await f.choose('年份：', '2099 年');
   statistic(f, '累计行程', '2 次'); statistic(f, '累计时长', '3 小时');
@@ -188,10 +198,11 @@ test('place metric actions render departure and arrival rankings from the select
 });
 // These assertions inspect native structure and callbacks, not iOS measurement or pixels.
 test('statistics share one continuous themed scroll surface with internal headings and dividers', () => {
-  const headings = [ '出行概览', '周度趋势', '出行方式', '时长统计', '常用车站与机场', '常用路线', '数据完整度', '统计说明'];
+  const headings = [ '出行概览', '周度趋势', '出行方式', '常用车站与机场', '常用路线', '更多分析', '时长统计', '数据完整度', '统计说明'];
   for (const themeKey of Object.keys(fixture().exports.THEMES)) {
     for (const trips of [records(), []]) {
       const f = fixture(trips, themeKey), theme = f.exports.THEMES[themeKey];
+      expandMore(f);
       assert.equal(f.detail.tree.type, 'ZStack');
       assert.equal(f.detail.tree.props.navigationTitle, '出行统计');
       assert.equal(f.detail.tree.props.navigationBarTitleDisplayMode, 'inline');
@@ -328,6 +339,7 @@ test('weekly and monthly charts reserve native stack height, equal flexible colu
 test('empty, unknown and year-zero records keep truthful labels and finite bounded zero geometry', async () => {
   for (const trips of [[], [trip('unknown', { departDate: 'unknown', durationMin: 0, fromPlace: '', toPlace: '' })]]) {
     const f = fixture(trips);
+    expandMore(f);
     await f.choose('趋势范围：', '12 个月');
     statistic(f, '累计行程', `${trips.length} 次`);
     statistic(f, '平均每次', '暂无可用时长'); statistic(f, '最长行程', '暂无可用时长');
@@ -344,6 +356,7 @@ test('empty, unknown and year-zero records keep truthful labels and finite bound
     }
   }
   const f = fixture([trip('year-zero', { departDate: '0000-02-29', durationMin: 0 })]);
+  expandMore(f);
   await f.choose('年份：', '0 年');
   await f.choose('趋势范围：', '12 个月');
   statistic(f, '累计行程', '1 次'); visible(f.detail, '图示 1 次行程', '已知时长 0 次 · 缺少时长 1 次');
@@ -364,6 +377,7 @@ test('empty, unknown and year-zero records keep truthful labels and finite bound
 
 test('recent 90 days default, scope switching and year clipping update overview and rankings', async () => {
   const f = fixture();
+  expandMore(f);
   const columns = () => f.detail.nodes().filter(node => node.type === 'VStack' && /^\d{4}-\d\d(?:-\d\d)?$/.test(node.props.key || ''));
   visible(f.detail, '趋势范围：最近 90 日', '图示 2 次行程');
   assert.equal(columns().length, 13);
@@ -461,6 +475,7 @@ test('duration selector uses actual minutes, stable categories and colors, with 
   const f = fixture(trips);
   const before = legendRows(f).map(row => [row.props.key, f.nodes(row).find(n => n.type === 'RoundedRectangle').props.fill]);
   await f.choose('图表：', '累计时长');
+  expandPeriods(f);
   assert.equal(f.sheets.at(-1).title, '选择图表指标');
   visible(f.detail, '图表：累计时长', '累计时长 · 单位：分钟', '图示 3 次行程', '2 次 · 3时 · 3时');
   assert.ok(f.detail.texts().some(text => text.includes('已知 2 次 / 3 次，缺少 1 次')));
@@ -480,6 +495,7 @@ test('duration selector uses actual minutes, stable categories and colors, with 
 test('duration-only missing data and pure content fallback remain truthful', async () => {
   const f = fixture([trip('unknown-duration', { durationMin: 0 })]);
   await f.choose('图表：', '累计时长');
+  expandPeriods(f);
   visible(f.detail, '暂无可用时长', '图示 1 次行程', '1 次 · — · —');
   assert.equal(chartColumns(f).length, 0);
   assert.ok(f.detail.texts().some(text => text.includes('已知 0 次 / 1 次，缺少 1 次')));
@@ -503,6 +519,7 @@ test('recent 30 day weekly UI clips rolling boundaries, keeps zero weeks, and sc
   ];
   const f = fixture(trips);
   await f.choose('趋势范围：', '最近 30 日');
+  expandPeriods(f);
   const ranking = rankedNames(f);
   assert.deepEqual(Array.from(f.sheets.at(-1).actions, item => item.label), ['最近 30 日', '最近 90 日', '12 个月']);
   visible(f.detail, '周度趋势', '周度明细', '趋势范围：最近 30 日', '图示 4 次行程',
@@ -538,6 +555,7 @@ test('recent 30 day weekly UI clips rolling boundaries, keeps zero weeks, and sc
 });
 test('cross-year weekly chart exposes clipped dates and legacy monthly breakdown stays compatible', () => {
   const f = fixture();
+  expandPeriods(f);
   const columns = chartColumns(f);
   assert.equal(columns.length, 13);
   assert.ok(columns[0].props.accessibilityLabel.startsWith('2098-11-03 至 2098-11-09：0 次'));
@@ -564,6 +582,7 @@ test('actual 30 and 90 day switches scope all statistics and exclude future reco
     trip('future', { departDate: '2099-02-01', durationMin: 150, fromPlace: '未来甲', toPlace: '未来乙' }),
   ];
   const f = fixture(trips);
+  expandMore(f);
   const routeText = () => f.texts(statsBlock(f, '常用路线')).join('|');
   visible(f.detail, '趋势范围：最近 90 日', '图示 3 次行程', '2098-11-03 — 2099-01-31。');
   statistic(f, '累计行程', '3 次'); statistic(f, '累计时长', '3 小时'); statistic(f, '最长行程', '1 小时 30 分钟');
@@ -598,6 +617,7 @@ test('rolling charts use exact deterministic dates and retain zero-height weeks 
     const axis = column.props.children.flat(Infinity)[2];
     assert.equal(axis.props.font, 9); assert.equal(axis.props.frame.width, 30);
   }
+  expandPeriods(f);
   let details = f.nodes(trendBlock(f)).filter(node => node.props.key?.startsWith('detail-'));
   assert.equal(details.length, 13);
   assert.ok(details[0].props.accessibilityLabel.startsWith('2098-11-03 至 2098-11-09：0 次'));
@@ -619,6 +639,35 @@ test('rolling charts use exact deterministic dates and retain zero-height weeks 
   assert.ok(details[0].props.accessibilityLabel.startsWith('2099-01-02 至 2099-01-04：0 次'));
   assert.ok(details.at(-1).props.accessibilityLabel.startsWith('2099-01-26 至 2099-01-31：1 次'));
 });
+test('statistics default to three period rows and expandable secondary analysis without changing values', async () => {
+  const f = fixture();
+  for (const title of ['时长统计', '数据完整度', '统计说明']) {
+    assert.equal(f.detail.texts().includes(title), false, `${title} must be collapsed by default`);
+  }
+  const more = f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title === '时长、完整度与统计说明');
+  assert.equal(more.props.value, false);
+  const periodToggle = f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title === '展开全部 13 周');
+  assert.equal(periodToggle.props.value, false);
+  const detailRows = () => f.nodes(trendBlock(f)).filter(node => node.props.key?.startsWith('detail-'));
+  assert.equal(detailRows().length, 3, 'default weekly detail must be limited to the latest three periods');
+  expandPeriods(f);
+  assert.equal(detailRows().length, 13, 'expansion must restore every weekly period');
+  assert.equal(f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title === '收起明细').props.value, true);
+  expandMore(f);
+  for (const title of ['时长统计', '数据完整度', '统计说明']) statsBlock(f, title);
+  statistic(f, '平均每次', '1 小时 30 分钟');
+  statistic(f, '最长行程', '2 小时');
+  const collapse = f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title === '收起明细');
+  collapse.props.onChanged(false); f.detail.render();
+  assert.equal(detailRows().length, 3, 'collapsing again restores the compact default without changing data');
+  await f.choose('趋势范围：', '12 个月');
+  assert.equal(detailRows().length, 3, 'monthly details use the same compact default');
+  expandPeriods(f);
+  assert.equal(detailRows().length, 12, 'the monthly expansion restores all twelve months');
+  statistic(f, '累计行程', '3 次');
+  statistic(f, '累计时长', '3 小时 30 分钟');
+});
+
 test('statistics Tab receives live parent records and standalone props honor title and optional close', () => {
   const f = fixture();
   const tab = f.home.nodes().find(node => node.type === 'Tab' && node.props.value === 'statistics');

@@ -1,4 +1,4 @@
-import { Button, GeometryReader, HStack, Image, Rectangle, RoundedRectangle, ScrollView, Spacer, Text, VStack, ZStack, useState, type VirtualNode } from "scripting"
+import { Button, GeometryReader, HStack, Image, Rectangle, RoundedRectangle, ScrollView, Spacer, Text, Toggle, VStack, ZStack, useState, type VirtualNode } from "scripting"
 import { modeLabel, type TripMode } from "../services/parse"
 import { archiveInsights, archiveTrendTimeline, type ArchiveInsights, type ArchiveTrendBreakdown, type ArchiveTrendDimension } from "../services/statistics"
 import type { Theme } from "../services/theme"
@@ -63,7 +63,7 @@ function FilterControl({ label, icon, theme, action }: { label: string; icon: st
 }
 
 /** Pure native view, also used by the desktop layout preview. */
-export function TripStatisticsContent({ insights, theme, placeMetric = "total", timeline, trendDays, trendMonths = timeline?.granularity === "week" ? 3 : insights.months.length > 3 ? 12 : insights.months.length === 1 ? 1 : 3, onChooseYear, onChooseMode, onChoosePlaceMetric, onChooseTrend, breakdown, breakdownDimension = "departure", onChooseBreakdownDimension, measure = "count", onChooseMeasure, title = "出行统计", onClose }: {
+export function TripStatisticsContent({ insights, theme, placeMetric = "total", timeline, trendDays, trendMonths = timeline?.granularity === "week" ? 3 : insights.months.length > 3 ? 12 : insights.months.length === 1 ? 1 : 3, onChooseYear, onChooseMode, onChoosePlaceMetric, onChooseTrend, breakdown, breakdownDimension = "departure", onChooseBreakdownDimension, measure = "count", onChooseMeasure, title = "出行统计", onClose, showAllPeriods = false, onTogglePeriods, showMoreAnalysis = false, onToggleMoreAnalysis }: {
   insights: ArchiveInsights
   measure?: TrendMeasure
   onChooseMeasure?: () => void
@@ -76,6 +76,10 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
   theme: Theme
   placeMetric?: PlaceMetric
   trendDays?: 30 | 90
+  showAllPeriods?: boolean
+  onTogglePeriods?: (value: boolean) => void
+  showMoreAnalysis?: boolean
+  onToggleMoreAnalysis?: (value: boolean) => void
   trendMonths?: 1 | 3 | 12
   onChooseTrend?: () => void
   onChooseYear?: () => void
@@ -104,6 +108,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
     fullLabel: weekly ? `${item.startDate} 至 ${item.endDate}` : monthText(item.key),
     axisLabel: weekly ? item.startDate.slice(5).replace("-", "/") : item.key.slice(5),
   }))
+  const detailPeriods = onTogglePeriods && !showAllPeriods ? chartPeriods.slice(-3) : chartPeriods
   const maximum = Math.max(0, ...chartPeriods.map(valueOf))
   const peak = chartPeriods.find(item => valueOf(item) === maximum)
   const period = timeline ? timeline.startDate && timeline.endDate ? `${timeline.startDate} — ${timeline.endDate}` : "暂无可用日期"
@@ -184,13 +189,16 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
       </VStack>
       {chartPeriods.length ? <VStack alignment="leading" spacing={5}>
         <HStack><Text font="caption" fontWeight="semibold" foregroundStyle={theme.ink}>{weekly ? "周度明细" : "月度明细"}</Text><Spacer /><Text font="caption" foregroundStyle={theme.sub}>次数 · 累计 · 平均</Text></HStack>
-        {chartPeriods.map(item => {
+        {detailPeriods.map(item => {
           const known = item.knownDurationCount
           return <HStack key={`detail-${item.key}`} spacing={6} accessibilityElement="combine" accessibilityLabel={`${item.fullLabel}：${item.total} 次，${item.totalMinutes > 0 ? `已知累计 ${minutesText(item.totalMinutes)}` : item.total > 0 ? "暂无可用时长" : "无行程"}${known ? `，平均 ${minutesText(Math.round(item.totalMinutes / known))}` : ""}`}>
             <Text font="caption" foregroundStyle={theme.sub}>{item.label}</Text><Spacer />
             <Text font="caption" monospacedDigit foregroundStyle={theme.ink} lineLimit={1} minScaleFactor={0.6}>{`${item.total} 次 · ${item.totalMinutes > 0 ? shortMinutes(item.totalMinutes) : "—"} · ${known ? shortMinutes(Math.round(item.totalMinutes / known)) : "—"}`}</Text>
           </HStack>
         })}
+        {onTogglePeriods && chartPeriods.length > 3 ? <Toggle
+          title={showAllPeriods ? "收起明细" : `展开全部 ${chartPeriods.length} ${weekly ? "周" : "个月"}`}
+          value={showAllPeriods} onChanged={onTogglePeriods} /> : null}
       </VStack> : null}
     </StatsBlock>
     <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />
@@ -203,15 +211,6 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
         <FrequencyBar value={summary[mode]} maximum={summary.total} theme={theme} />
       </VStack>)}</HStack>
     </StatsBlock>
-    <StatsBlock theme={theme} title="时长统计" icon="clock" footer={<Text font="caption" foregroundStyle={theme.sub}>仅使用已填写或可由出发 / 到达时间计算的时长；缺失时长不按 0 分钟计入平均。</Text>}>
-      <HStack accessibilityElement="combine"><Text foregroundStyle={theme.ink}>平均每次</Text><Spacer /><Text fontWeight="semibold" foregroundStyle={theme.ink}>{insights.averageMinutes === null ? "暂无可用时长" : minutesText(insights.averageMinutes)}</Text></HStack>
-      <VStack alignment="leading" spacing={5}>
-        <HStack><Text foregroundStyle={theme.ink}>最长行程</Text><Spacer /><Text fontWeight="semibold" foregroundStyle={theme.ink}>{longest ? minutesText(longest.minutes) : "暂无可用时长"}</Text></HStack>
-        {longest ? <Text font="caption" foregroundStyle={theme.sub} lineLimit={2} minScaleFactor={0.8}>{`${longest.code || "未填写车次 / 航班号"} · ${longest.from || "未填写出发地"} → ${longest.to || "未填写到达地"}`}</Text> : null}
-      </VStack>
-      <Text font="caption" foregroundStyle={theme.sub}>{durationCoverage}</Text>
-    </StatsBlock>
-    <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />
     <StatsBlock theme={theme} title="常用车站与机场" icon="mappin.and.ellipse" footer={<Text font="caption" foregroundStyle={theme.sub}>最多显示前 8 处。只统计行程两端，不包含经停站；同名车站与机场分别统计。</Text>}>
       {onChoosePlaceMetric ? <Button buttonStyle="plain" frame={{ minHeight: 32, maxWidth: "infinity", alignment: "leading" }} action={onChoosePlaceMetric}><HStack spacing={7}><Image systemName="line.3.horizontal.decrease.circle" font={13} foregroundStyle={theme.accent} accessibilityHidden={true} /><Text foregroundStyle={theme.accent}>{metricLabel}</Text></HStack></Button> : <Text foregroundStyle={theme.ink}>{metricLabel}</Text>}
       {places.length ? places.slice(0, 8).map((place, index) => <HStack key={`${place.mode}-${place.name}`} alignment="top" spacing={12}>
@@ -237,16 +236,30 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
         <Text font="caption" foregroundStyle={theme.sub}>{`${modeLabel(route.mode)} · ${route.knownDurationCount ? `已知累计 ${minutesText(route.totalMinutes)}（${route.knownDurationCount} 次）` : "暂无可用时长"}`}</Text>
       </VStack>) : <Text font="subheadline" foregroundStyle={theme.sub}>补全归档行程的起点和终点后，即可查看常用路线。</Text>}
     </StatsBlock>
-    <StatsBlock theme={theme} title="数据完整度" icon="checkmark.circle">
-      <Text font="caption" foregroundStyle={theme.ink}>{`时长 ${summary.total ? Math.round(summary.knownDurationCount / summary.total * 100) : 0}% · 有效日期 ${summary.total ? Math.round((summary.total - insights.invalidDateCount) / summary.total * 100) : 0}% · 缺少起终点 ${insights.missingRouteCount} 次`}</Text>
-      <Text font="caption" foregroundStyle={theme.sub}>完整度按当前筛选行程计算；平均时长仅以已知时长的行程为分母。</Text>
-    </StatsBlock>
-    <StatsBlock theme={theme} title="统计说明" icon="info.circle">
-      <Text font="caption" foregroundStyle={theme.sub}>{trendNotes}</Text>
-      <Text font="caption" foregroundStyle={theme.sub}>地点按车站 / 机场分别去重；活跃天数按有效出发日期去重。分区显示图示范围内最多的前 4 类，其余合并为其他；未填写项单独列出。</Text>
-      <Text font="caption" foregroundStyle={theme.sub}>{rolling
-        ? "每条归档记录计 1 次，不按乘客人数计数。滚动范围不包含未来或窗口外行程；手动归档仅代表本机已记录，未核实是否实际完成。"
-        : "每条归档记录计 1 次，不按乘客人数计数。包含手动归档的未来行程，仅代表本机已记录，未核实是否实际完成。"}</Text>
+    <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />
+    <StatsBlock theme={theme} title="更多分析" icon="info.circle">
+      {onToggleMoreAnalysis ? <Toggle title="时长、完整度与统计说明" value={showMoreAnalysis} onChanged={onToggleMoreAnalysis} /> : null}
+      {!onToggleMoreAnalysis || showMoreAnalysis ? <VStack alignment="leading" spacing={16}>
+        <StatsBlock theme={theme} title="时长统计" icon="clock" footer={<Text font="caption" foregroundStyle={theme.sub}>仅使用已填写或可由出发 / 到达时间计算的时长；缺失时长不按 0 分钟计入平均。</Text>}>
+          <HStack accessibilityElement="combine"><Text foregroundStyle={theme.ink}>平均每次</Text><Spacer /><Text fontWeight="semibold" foregroundStyle={theme.ink}>{insights.averageMinutes === null ? "暂无可用时长" : minutesText(insights.averageMinutes)}</Text></HStack>
+          <VStack alignment="leading" spacing={5}>
+            <HStack><Text foregroundStyle={theme.ink}>最长行程</Text><Spacer /><Text fontWeight="semibold" foregroundStyle={theme.ink}>{longest ? minutesText(longest.minutes) : "暂无可用时长"}</Text></HStack>
+            {longest ? <Text font="caption" foregroundStyle={theme.sub} lineLimit={2} minScaleFactor={0.8}>{`${longest.code || "未填写车次 / 航班号"} · ${longest.from || "未填写出发地"} → ${longest.to || "未填写到达地"}`}</Text> : null}
+          </VStack>
+          <Text font="caption" foregroundStyle={theme.sub}>{durationCoverage}</Text>
+        </StatsBlock>
+        <StatsBlock theme={theme} title="数据完整度" icon="checkmark.circle">
+          <Text font="caption" foregroundStyle={theme.ink}>{`时长 ${summary.total ? Math.round(summary.knownDurationCount / summary.total * 100) : 0}% · 有效日期 ${summary.total ? Math.round((summary.total - insights.invalidDateCount) / summary.total * 100) : 0}% · 缺少起终点 ${insights.missingRouteCount} 次`}</Text>
+          <Text font="caption" foregroundStyle={theme.sub}>完整度按当前筛选行程计算；平均时长仅以已知时长的行程为分母。</Text>
+        </StatsBlock>
+        <StatsBlock theme={theme} title="统计说明" icon="info.circle">
+          <Text font="caption" foregroundStyle={theme.sub}>{trendNotes}</Text>
+          <Text font="caption" foregroundStyle={theme.sub}>地点按车站 / 机场分别去重；活跃天数按有效出发日期去重。分区显示图示范围内最多的前 4 类，其余合并为其他；未填写项单独列出。</Text>
+          <Text font="caption" foregroundStyle={theme.sub}>{rolling
+            ? "每条归档记录计 1 次，不按乘客人数计数。滚动范围不包含未来或窗口外行程；手动归档仅代表本机已记录，未核实是否实际完成。"
+            : "每条归档记录计 1 次，不按乘客人数计数。包含手动归档的未来行程，仅代表本机已记录，未核实是否实际完成。"}</Text>
+        </StatsBlock>
+      </VStack> : null}
     </StatsBlock>
     </VStack>
     </ScrollView>
@@ -258,6 +271,8 @@ export function TripStatisticsPage({ theme, records: liveRecords, onClose, title
   const [mode, setMode] = useState<"all" | TripMode>("all")
   const [placeMetric, setPlaceMetric] = useState<PlaceMetric>("total")
   const [range, setRange] = useState<30 | 90 | 12>(90)
+  const [showAllPeriods, setShowAllPeriods] = useState(false)
+  const [showMoreAnalysis, setShowMoreAnalysis] = useState(false)
   const [breakdownDimension, setBreakdownDimension] = useState<ArchiveTrendDimension>("departure")
   const [measure, setMeasure] = useState<TrendMeasure>("count")
   const records = liveRecords ?? listTrips()
@@ -293,6 +308,8 @@ export function TripStatisticsPage({ theme, records: liveRecords, onClose, title
     if (index != null && index >= 0 && index < values.length) setMeasure(values[index])
   }
   return <TripStatisticsContent insights={insights} theme={theme} title={title} onClose={onClose} measure={measure} onChooseMeasure={() => void chooseMeasure()} placeMetric={placeMetric} trendDays={range === 12 ? undefined : range} trendMonths={range === 12 ? 12 : undefined}
+    showAllPeriods={showAllPeriods} onTogglePeriods={setShowAllPeriods}
+    showMoreAnalysis={showMoreAnalysis} onToggleMoreAnalysis={setShowMoreAnalysis}
     timeline={timeline} breakdownDimension={breakdownDimension} onChooseBreakdownDimension={() => void chooseBreakdownDimension()}
     onChooseTrend={() => void chooseTrend()}
     onChooseYear={() => void chooseYear()} onChooseMode={() => void chooseMode()} onChoosePlaceMetric={() => void choosePlaceMetric()} />
