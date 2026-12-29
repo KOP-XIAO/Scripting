@@ -54,18 +54,20 @@ const AIRLINES = [
 ]
 
 const FLIGHT_HINTS = /航班|登机口|登机时间|值机|航站楼|机场|承运人|舱|行李转盘/
+const ENGLISH_FLIGHT_HINTS = /\b(?:BOARDING\s+PASS|FLIGHT|GATE|DEPARTURE|ARRIVAL)\b|\bFROM\s*[:：]?\s*[A-Z]{3}\b[\s\S]*\bTO\s*[:：]?\s*[A-Z]{3}\b/
 const RAIL_HINTS = /车次|检票口|候车|车厢|站台|复兴号|和谐号/
 
 export function detectMode(text: string): TripMode {
   const up = text.toUpperCase()
-  const flightHint = FLIGHT_HINTS.test(text)
+  const chineseFlightHint = FLIGHT_HINTS.test(text)
+  const flightHint = chineseFlightHint || ENGLISH_FLIGHT_HINTS.test(up)
   const railHint = RAIL_HINTS.test(text)
   // 号码形态：火车是单字母前缀（G1234/D2288…），航班是两字符航司码（CA1234 / 3U8888）
   const railCode = /\b[GDCZTKY]\s?\d{3,4}\b/.test(up)
   const flightCode = /\b(?:[A-Z]{2}|[0-9][A-Z])\s?\d{3,4}\b/.test(up)
 
-  if (flightHint && !railHint) return "flight"
-  if (railHint && !flightHint) return "rail"
+  if (chineseFlightHint && !railHint) return "flight"
+  if (railHint && !chineseFlightHint) return "rail"
   // 无明确线索时先认火车号码（避免「G1234」被 [A-Z]\d 形态误判成航班）
   if (railCode) return "rail"
   if (flightCode) return "flight"
@@ -204,32 +206,91 @@ function parseRailPlaces(text: string): RailPlaces {
   return { from: origin, to: to || labeledTo || toList[0] || badgeTo, stationStates }
 }
 
-// 机场：优先逐行找「出发 - 到达」区间（覆盖 北京首都T3 → 上海虹桥T2、成都天府T2 - 北京大兴），
-// 其次按「机场/航站楼/三字码」关键词扫描
-function parseFlightPlaces(text: string): { from: string; to: string; terminal: string } {
-  const norm = (v: string) => v.replace(/[（(].*?[)）]/g, "").replace(/[，,。;；、]+$/, "").trim()
-  // 两侧都得像地名：至少两字中文，或三字机场码（防止把 2026-10-12 这种日期当成区间）
-  const looksPlace = (v: string) => /[\u4e00-\u9fa5]{2}/.test(v) || /^[A-Z]{3}$/.test(v.trim())
-  const terminalOf = (a: string, b: string) => (a.match(/T[1-4]/) ?? b.match(/T[1-4]/) ?? [""])[0]
+// 机场：显式标签优先，其次箭头与相邻的裸城市行，最后才扫描机场/航站楼/三字码。
+const FLIGHT_PLACE_BAD = /航空|公司|航班|登机|值机|座位|时间|日期|乘机|旅客|乘客|须知|注意|订单|改签|退票|携带|证件|请|^(?:起飞|出发|到达)机场$/
 
-  for (const line of text.split("\n")) {
+function cleanFlightPlace(value: string): string {
+  const name = stationContext(value.replace(/[（(].*?[)）]/g, ""))
+    .replace(/^[\s,，。;；、|]+/, "").replace(/[^\u4e00-\u9fa5A-Za-z0-9]+$/g, "").trim()
+  if (!name || FLIGHT_PLACE_BAD.test(name)) return ""
+  if (/^[A-Z]{3}$/i.test(name)) return name.toUpperCase()
+  return /^[\u4e00-\u9fa5]{2,12}(?:T[1-4])?$/i.test(name) ? name.toUpperCase() : ""
+}
+
+function parseFlightPlaces(text: string): { from: string; to: string; terminal: string } {
+  const terminalOf = (a: string, b: string) => (a.match(/T[1-4]/) ?? b.match(/T[1-4]/) ?? [""])[0]
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean)
+  const labeled = (labels: string) => {
+    const re = new RegExp(`^(?:${labels})\\s*[:：]?\\s*(.*)$`, "i")
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(re)
+      if (!m) continue
+      const inline = cleanFlightPlace(m[1])
+      if (inline) return inline
+      if (!m[1].trim() && i + 1 < lines.length) return cleanFlightPlace(lines[i + 1])
+    }
+    return ""
+  }
+  const fromLabel = labeled("出发城市|出发机场|出发地|起飞机场|出发|FROM")
+  const toLabel = labeled("目的地|到达城市|到达机场|到达|TO")
+  if (fromLabel || toLabel) {
+    return { from: fromLabel, to: toLabel, terminal: terminalOf(fromLabel, toLabel) }
+  }
+
+  for (const line of lines) {
     const m = line.trim().match(/^(.{2,24}?)\s*(?:→|->|—|–|~|至|-)\s*(.{2,24})$/)
     if (!m) continue
-    const from = norm(m[1])
-    const to = norm(m[2])
+    const norm = (v: string) => v.replace(/[（(].*?[)）]/g, "").replace(/[，,。;；、]+$/, "").trim()
+    const from = norm(m[1]), to = norm(m[2])
+    const looksPlace = (v: string) => /[\u4e00-\u9fa5]{2}/.test(v) || /^[A-Z]{3}$/i.test(v.trim())
     if (looksPlace(from) && looksPlace(to)) {
       return { from, to, terminal: terminalOf(from, to) }
     }
   }
 
+  // 仅接受相邻或夹一个时钟的成对城市行；说明文字或单一城市不能补出完整区间。
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const from = cleanFlightPlace(lines[i])
+    const splitByTime = /^(?:[01]?\d|2[0-3])\s*:\s*[0-5]\d$/.test(lines[i + 1])
+    const to = cleanFlightPlace(lines[i + (splitByTime ? 2 : 1)] ?? "")
+    if (from && to && from !== to) return { from, to, terminal: terminalOf(from, to) }
+  }
+
   const airportish = /([\u4e00-\u9fa5]{2,10}(?:国际)?机场|\b[A-Z]{3}\b|[\u4e00-\u9fa5]{2,8}(?=T[1-4]))(T[1-4])?/g
   const found: string[] = []
   let m: RegExpExecArray | null
-  while ((m = airportish.exec(text)) !== null) {
-    const name = (m[1] + (m[2] ?? "")).trim()
+  const upper = text.toUpperCase()
+  while ((m = airportish.exec(upper)) !== null) {
+    const name = cleanFlightPlace(m[1] + (m[2] ?? ""))
     if (name && !found.includes(name)) found.push(name)
   }
   return { from: found[0] ?? "", to: found[1] ?? "", terminal: terminalOf(found[0] ?? "", found[1] ?? "") }
+}
+
+// 两个独立时钟列是航班位置兜底的必要证据，避免单个 OCR 块兼任出发和到达。
+function flightPlacesFromCandidates(candidates: OCRCandidateBlock[]): { from: string; to: string; terminal: string } {
+  const empty = { from: "", to: "", terminal: "" }
+  const timed = candidates.filter((c) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(c.content.trim()))
+  if (timed.length !== 2) return empty
+  const [left, right] = [...timed].sort((a, b) => a.x - b.x)
+  if (left.x + left.w > right.x || left.h <= 0 || right.h <= 0 ||
+    Math.abs(left.y + left.h / 2 - right.y - right.h / 2) > Math.min(left.h, right.h) / 2) return empty
+  const timeY = (left.y + left.h / 2 + right.y + right.h / 2) / 2
+  const timeH = Math.max(left.h, right.h)
+  const overlaps = (a: OCRCandidateBlock, b: OCRCandidateBlock) => a.x < b.x + b.w && b.x < a.x + a.w
+  const places = candidates.filter((c) => {
+    if (timed.includes(c) || !cleanFlightPlace(c.content)) return false
+    const rowDistance = Math.abs(c.y + c.h / 2 - timeY) / timeH
+    return rowDistance > 0.5 && rowDistance < 2.5
+  })
+  const inColumn = (time: OCRCandidateBlock, other: OCRCandidateBlock) =>
+    places.filter((c) => overlaps(c, time) && !overlaps(c, other))
+  const fromBlocks = inColumn(left, right), toBlocks = inColumn(right, left)
+  if (fromBlocks.length !== 1 || toBlocks.length !== 1 || fromBlocks[0] === toBlocks[0]) return empty
+  const from = cleanFlightPlace(fromBlocks[0].content), to = cleanFlightPlace(toBlocks[0].content)
+  if (!from || !to || from === to) return empty
+  const terminal = (from.match(/T[1-4]/) ?? to.match(/T[1-4]/) ?? [""])[0]
+  return { from, to, terminal }
 }
 
 // 车站块停用词：长得像站名但不是站名
@@ -341,16 +402,30 @@ function parseRail(text: string, flat: string, now: Date, candidates: OCRCandida
   }
 }
 
-function parseFlight(text: string, flat: string, now: Date): ParsedTrip {
+function parseFlight(text: string, flat: string, now: Date, candidates: OCRCandidateBlock[] = []): ParsedTrip {
   const up = flat.toUpperCase() // 号码/闸口等拉丁字段大小写无关
-  const places = parseFlightPlaces(text)
+  const main = parseFlightPlaces(text)
+  let places = main
+  if (!main.from || !main.to) {
+    const positional = flightPlacesFromCandidates(candidates)
+    if (!main.from && !main.to) places = positional
+    else if (main.from === positional.from && !main.to) {
+      places = { from: main.from, to: positional.to, terminal: main.terminal || positional.terminal }
+    } else if (!main.from && main.to === positional.to) {
+      places = { from: positional.from, to: main.to, terminal: main.terminal || positional.terminal }
+    }
+  }
 
   // 先摘出登机时间，避免被当成起飞/到达时间
-  const boardingTime = (up.match(/登机时间\s*[:\s]*([01]?\d|2[0-3]):([0-5]\d)/) ?? []).slice(1)
-  let timesSource = flat
-  if (boardingTime.length === 2) {
-    timesSource = flat.replace(/登机时间\s*[:\s]*[01]?\d:[0-5]\d/, " ")
+  const labeledTime = (label: RegExp) => {
+    const m = up.match(new RegExp(`(?:${label.source})\\s*[:：]?\\s*([01]?\\d|2[0-3])\\s*:\\s*([0-5]\\d)`))
+    return m?.index == null ? null : { value: `${pad2(Number(m[1]))}:${m[2]}`, index: m.index, length: m[0].length }
   }
+  const boarding = labeledTime(/登机时间|\bBOARDING\s+TIME\b/)
+  const departure = labeledTime(/\bDEPARTURE(?:\s+TIME)?\b/)
+  const arrival = labeledTime(/\bARRIVAL(?:\s+TIME)?\b/)
+  let timesSource = flat
+  if (boarding) timesSource = flat.slice(0, boarding.index) + " " + flat.slice(boarding.index + boarding.length)
   const times = pickTime(timesSource)
 
   const code = (up.match(/\b((?:[A-Z]{2}|\d[A-Z]|[A-Z]\d)\s?\d{3,4})\b/) ?? ["", ""])[1].replace(/\s+/g, "")
@@ -358,13 +433,13 @@ function parseFlight(text: string, flat: string, now: Date): ParsedTrip {
     AIRLINES.find((a) => flat.includes(a)) ??
     (flat.match(/([\u4e00-\u9fa5]{2,8}航空(?:公司)?)/) ?? ["", ""])[1]
 
-  const gateM = up.match(/登机口\s*[:\s]*([A-Z]?\d{1,3}[A-Z]?)/)
-  const gate = gateM ? gateM[1].toUpperCase() : ""
+  const gateM = up.match(/(?:登机口|\bGATE\b)\s*[:：]?\s*([A-Z]?\s*\d{1,3}[A-Z]?)/)
+  const gate = gateM ? gateM[1].replace(/\s+/g, "") : ""
 
   const checkM = up.match(/值机柜台\s*[:\s]*([A-Z]?\d{1,3}\s*[-~—]\s*[A-Z]?\d{1,3}|[A-Z]?\d{1,3})/)
   const checkIn = checkM ? checkM[1].replace(/\s+/g, "") : ""
 
-  const seatM = up.match(/座位\s*(?:号)?\s*[:\s]*(\d{1,3}\s*[A-Z])/)
+  const seatM = up.match(/(?:座位\s*(?:号)?|\bSEAT(?:\s+NO\.?)?\b)\s*[:：]?\s*(\d{1,3}\s*[A-Z])/)
   const seatNo = seatM ? seatM[1].replace(/\s+/g, "") : ""
   const seatClass = (flat.match(/(超级经济舱|经济舱|公务舱|商务舱|头等舱)/) ?? ["", ""])[1]
 
@@ -379,13 +454,13 @@ function parseFlight(text: string, flat: string, now: Date): ParsedTrip {
     fromPlace: places.from,
     toPlace: places.to,
     departDate: parseDate(flat, now),
-    departTime: times[0] ?? "",
-    arriveTime: times[1] ?? "",
+    departTime: departure?.value ?? times[0] ?? "",
+    arriveTime: arrival?.value ?? times[1] ?? "",
     durationMin: parseDuration(flat),
     gate,
     terminal,
     checkIn,
-    boardingTime: boardingTime.length === 2 ? `${boardingTime[0]}:${boardingTime[1]}` : "",
+    boardingTime: boarding?.value ?? "",
     baggage,
     seatCar: "",
     seatNo,
@@ -414,7 +489,7 @@ export function parseTripText(
   const text = table.text
   const flat = text.replace(/\n/g, " ")
   const mode = modeHint === "auto" ? detectMode(normalized) : modeHint
-  const trip = mode === "flight" ? parseFlight(text, flat, now) : parseRail(text, flat, now, table.hasTable ? [] : candidates)
+  const trip = mode === "flight" ? parseFlight(text, flat, now, candidates) : parseRail(text, flat, now, table.hasTable ? [] : candidates)
   if (mode === "rail") {
     if (table.stops.length) trip.railStops = table.stops
     const stations = [...(trip.railStationStates?.stations ?? []), ...table.stationStates]

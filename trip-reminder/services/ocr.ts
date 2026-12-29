@@ -123,15 +123,40 @@ function validBox(candidate: OCRCandidate): boolean {
     b.x + b.width <= 1.001 && b.y + b.height <= 1.001
 }
 
+function parseWithCandidates(text: string, candidates: OCRCandidate[]) {
+  return parseTripText(text, undefined, "auto", candidates.map(c => ({
+    content: c.content, x: c.boundingBox.x, y: c.boundingBox.y, w: c.boundingBox.width, h: c.boundingBox.height,
+  })))
+}
+
+function sameObservation(a: OCRCandidate, b: OCRCandidate): boolean {
+  if (a.content.trim() !== b.content.trim()) return false
+  const x = a.boundingBox, y = b.boundingBox
+  return (["x", "y", "width", "height"] as const).every(key => Math.abs(x[key] - y[key]) < 0.000001)
+}
+
+// 只接受补全了端点/徽章且不削弱首次识别事实的裁图，避免冲突候选部分生效。
+function stationEvidenceImproved(before: ReturnType<typeof parseTripText>, after: ReturnType<typeof parseTripText>): boolean {
+  if (before.fromPlace && before.fromPlace !== after.fromPlace) return false
+  if (before.toPlace && before.toPlace !== after.toPlace) return false
+  const stations = new Set([before.fromPlace, before.toPlace, after.fromPlace, after.toPlace].filter(Boolean))
+  let improved = !!((!before.fromPlace && after.fromPlace) || (!before.toPlace && after.toPlace))
+  for (const station of stations) {
+    const oldState = railStationState(before, station)
+    const newState = railStationState(after, station)
+    if (oldState && oldState !== newState) return false
+    if (!oldState && newState) improved = true
+  }
+  return improved
+}
+
 // 只重试缺站名/徽章的双列火车卡片；裁图失败不影响首次识别。
 async function retryStationRow(image: any, text: string, candidates: OCRCandidate[]): Promise<OCRCandidate[]> {
   try {
     if (typeof image?.renderedIn !== "function" || !Number.isFinite(image.width) || !Number.isFinite(image.height) ||
       image.width <= 0 || image.height <= 0) return candidates
     const boxes = candidates.filter(validBox)
-    const trip = parseTripText(text, undefined, "auto", boxes.map(c => ({
-      content: c.content, x: c.boundingBox.x, y: c.boundingBox.y, w: c.boundingBox.width, h: c.boundingBox.height,
-    })))
+    const trip = parseWithCandidates(text, boxes)
     if (trip.mode !== "rail" || !/^[GDCZTKY]\d{1,4}$/.test(trip.code)) return candidates
     if (trip.fromPlace && trip.toPlace && railStationState(trip, trip.fromPlace) && railStationState(trip, trip.toPlace)) return candidates
     if (!trip.departTime || !trip.arriveTime || trip.departTime === trip.arriveTime) return candidates
@@ -175,7 +200,9 @@ async function retryStationRow(image: any, text: string, candidates: OCRCandidat
         // 两个裁图区重叠时，时间块的位置还需匹配，才能确认坐标方向。
         if (![left, right].every(original => mapped.some(c => clockValue(c.content) === clockValue(original.content) &&
           Math.abs(c.boundingBox.y + c.boundingBox.height / 2 - original.boundingBox.y - original.boundingBox.height / 2) < clockHeight / 2))) continue
-        return [...candidates, ...mapped.filter(c => !clockValue(c.content))]
+        const recovered = mapped.filter(c => !clockValue(c.content) && !boxes.some(original => sameObservation(original, c)))
+        if (!recovered.length || !stationEvidenceImproved(trip, parseWithCandidates(text, [...boxes, ...recovered]))) continue
+        return [...candidates, ...recovered]
       } catch {} // 有界增强失败，继续下一方向或保留原结果。
     }
   } catch {} // 首次识别成功后，增强不得让相册流程失败。
@@ -191,10 +218,13 @@ async function recognize(image: any): Promise<OCRResult> {
       minimumTextHeight: 0.005,
     })
     const text: string = result?.text ?? ""
-    if (!text.trim()) {
+    const candidates = Array.isArray(result?.candidates) ? result.candidates : []
+    // 聚合 text 可能漏行甚至为空；低置信度候选仍含可人工核对的站点等证据。
+    // 不把候选拼回 text：原文保持原样，调用方已通过 candidates 独立解析位置证据。
+    const hasCandidateText = candidates.some(c => typeof c?.content === "string" && !!c.content.trim())
+    if (!text.trim() && !hasCandidateText) {
       return { ok: false, reason: "failed", message: "没识别到文字：图片可能过糊，或选到了非截图" }
     }
-    const candidates = Array.isArray(result?.candidates) ? result.candidates : []
     return { ok: true, text, candidates: await retryStationRow(image, text, candidates) }
   } catch (e) {
     return fail("文字识别失败", e)

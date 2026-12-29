@@ -71,6 +71,50 @@ const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 const tests = [];
 const test = (name, run) => tests.push([name, run]);
 
+test('baseline preserves low-confidence candidate-only station evidence omitted from raw text', async () => {
+  const candidates = [
+    { ...clocks[0], confidence: 0.01 }, { ...clocks[1], confidence: 0 },
+    { ...candidate('过 北京南', 0.06, 0.59, 0.21, 0.05), confidence: 0.02 },
+    { ...candidate('终 上海虹桥', 0.69, 0.59, 0.24, 0.05), confidence: 0.01 },
+  ];
+  const before = plain(candidates);
+  const f = fixture({ text: 'G1234\n08:32\n08:50', candidates });
+  const result = await f.recognizeFromPickedScreenshot();
+  assert.equal(result.ok, true);
+  assert.equal(result.text, 'G1234\n08:32\n08:50');
+  assert.deepEqual(plain(result.candidates), before);
+  assert.deepEqual(plain(candidates), before, 'native candidate objects must not be mutated');
+  const trip = parsed(f, result);
+  assert.equal(trip.fromPlace, '北京南');
+  assert.equal(trip.toPlace, '上海虹桥');
+  assert.equal(f.railStationState(trip, '北京南'), 'intermediate');
+  assert.equal(f.railStationState(trip, '上海虹桥'), 'terminal');
+  assert.equal(f.calls.length, 1, 'complete candidate evidence needs no second pass');
+  assert.deepEqual(f.effects, []);
+});
+
+test('empty aggregate text retains useful candidates without inventing raw code, time or station status', async () => {
+  const candidates = [
+    { ...candidate('G1234', 0.06, 0.80, 0.18, 0.05), confidence: 0.03 },
+    { ...clocks[0], confidence: 0.02 }, { ...clocks[1], confidence: 0.01 },
+    { ...stationRow[1], confidence: 0 }, { ...stationRow[3], confidence: 0.01 },
+  ];
+  const f = fixture({ text: '', candidates });
+  const result = await f.recognizeFromPickedScreenshot();
+  assert.equal(result.ok, true, 'candidate observations are useful even when aggregate text is empty');
+  assert.equal(result.text, '', 'raw aggregate text must remain unchanged');
+  assert.deepEqual(plain(result.candidates), candidates);
+  const trip = parsed(f, result);
+  assert.equal(trip.fromPlace, '北京南');
+  assert.equal(trip.toPlace, '上海虹桥');
+  assert.equal(trip.code, '', 'candidate text must not be hallucinated into raw parser text');
+  assert.equal(trip.departTime, '');
+  assert.equal(f.railStationState(trip, '北京南'), undefined);
+  assert.equal(f.railStationState(trip, '上海虹桥'), undefined);
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(f.effects, []);
+});
+
 test('missing blue badge retries mirrored clock band, retains raw and recovers both station states', async () => {
   const before = plain(initialCandidates);
   const wrongRegion = { text: '乘车人\n终\n无关站名', candidates: [candidate('终 无关站名', 0.1, 0.2, 0.2, 0.1)] };
@@ -80,12 +124,12 @@ test('missing blue badge retries mirrored clock band, retains raw and recovers b
   assert.equal(result.text, initialText);
   assert.deepEqual(initialCandidates, before, 'baseline candidates must be untouched');
   assert.equal(f.calls.length, 3, 'one baseline and at most two crops');
-  assert.equal(result.candidates.length, initialCandidates.length + 4);
+  assert.equal(result.candidates.length, initialCandidates.length + 2);
   assert.equal(result.candidates.filter(c => /^08:(32|50)$/.test(c.content)).length, 2, 'verified crop clocks must not duplicate the baseline columns');
   assert.ok(!result.candidates.some(c => c.content.includes('无关')));
   const mapped = result.candidates.slice(initialCandidates.length);
-  stationRow.forEach((original, i) => {
-    assert.equal(mapped[i].content, original.content);
+  assert.deepEqual(plain(mapped.map(c => c.content)), ['北京南', '终'], 'exact baseline observations must not be duplicated');
+  [stationRow[1], stationRow[2]].forEach((original, i) => {
     for (const key of ['x', 'y', 'width', 'height']) close(mapped[i].boundingBox[key], original.boundingBox[key]);
   });
   const trip = parsed(f, result);
@@ -104,7 +148,7 @@ test('top-left wrapper boxes map the first accepted band without a second retry'
   const result = await f.recognizeFromPickedScreenshot();
   assert.equal(f.calls.length, 2);
   const mapped = result.candidates.slice(initialCandidates.length);
-  stationRow.map(flip).forEach((c, i) => close(mapped[i].boundingBox.y, c.boundingBox.y));
+  stationRow.map(flip).slice(1, 3).forEach((c, i) => close(mapped[i].boundingBox.y, c.boundingBox.y));
   const trip = parsed(f, result);
   assert.equal(f.railStationState(trip, '上海虹桥'), 'terminal');
 });
@@ -115,7 +159,7 @@ test('overlapping orientation bands must also match remapped clock positions', a
   const result = await f.recognizeFromPickedScreenshot();
   assert.equal(f.calls.length, 3, 'clock text alone cannot decide the orientation');
   const mapped = result.candidates.slice(initialCandidates.length);
-  stationRow.forEach((c, i) => close(mapped[i].boundingBox.y, c.boundingBox.y - 0.22));
+  stationRow.slice(1, 3).forEach((c, i) => close(mapped[i].boundingBox.y, c.boundingBox.y - 0.22));
   assert.equal(f.railStationState(parsed(f, result), '上海虹桥'), 'terminal');
 });
 
@@ -196,6 +240,33 @@ test('a clock-verified crop cannot infer a missing terminal badge', async () => 
   assert.equal(f.railStationState(parsed(f, result), '上海虹桥'), undefined);
 });
 
+test('clock-only first crop falls through to the bounded second orientation', async () => {
+  const top = 0.64, span = 0.28;
+  const clocksOnly = { text: '08:32\n08:50', candidates: clocks.map(c => ({
+    ...c, boundingBox: { ...c.boundingBox, y: (c.boundingBox.y - top) / span, height: c.boundingBox.height / span },
+  })) };
+  const f = fixture({ cropResults: [clocksOnly, cropResponse()] });
+  const result = await f.recognizeFromPickedScreenshot();
+  assert.equal(result.ok, true);
+  assert.equal(f.calls.length, 3, 'an accepted crop must improve station evidence, not merely echo clocks');
+  assert.equal(f.railStationState(parsed(f, result), '上海虹桥'), 'terminal');
+  assert.deepEqual(f.effects, []);
+});
+
+test('conflicting crop badges cannot displace established baseline station facts', async () => {
+  const conflict = cropResponse(false);
+  conflict.text = conflict.text.replace('过\n', '终\n');
+  conflict.candidates = conflict.candidates.map(c => c.content === '过' ? { ...c, content: '终' } : c);
+  const f = fixture({ candidates: initialCandidates.map(flip), cropResults: [conflict] });
+  const result = await f.recognizeFromPickedScreenshot();
+  assert.equal(result.ok, true);
+  assert.deepEqual(plain(result.candidates), initialCandidates.map(flip));
+  const trip = parsed(f, result);
+  assert.equal(f.railStationState(trip, '北京南'), 'intermediate');
+  assert.equal(f.railStationState(trip, '上海虹桥'), undefined, 'a conflicting crop must not partially apply');
+  assert.deepEqual(f.effects, []);
+});
+
 test('flight, no train code, paper rows, duplicate clocks and overlapping columns skip retries', async () => {
   for (const options of [
     { text: 'CA1234\n机场\n08:32\n08:50' },
@@ -272,7 +343,7 @@ test('camera scanning retains text-only results and cancellation without photo a
 test('baseline recognition failures and missing native capabilities retain existing error results', async () => {
   const failed = fixture({ vision: { recognizeText: async () => { throw new Error('recognition unavailable'); } } });
   assert.equal((await failed.recognizeFromPickedScreenshot()).reason, 'failed');
-  const empty = fixture({ text: '' });
+  const empty = fixture({ text: '', candidates: [] });
   assert.equal((await empty.recognizeFromPickedScreenshot()).reason, 'failed');
   const missing = fixture();
   delete missing.context.Vision;

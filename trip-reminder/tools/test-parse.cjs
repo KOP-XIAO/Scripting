@@ -336,6 +336,10 @@ const ok = (msg) => console.log(`✓ ${++n}. ${msg}`)
 {
   const data = new Map()
   let reloads = 0
+  const now = new Date("2026-11-15T08:00:00").getTime()
+  const realDateNow = Date.now
+  Date.now = () => now
+  try {
   global.Storage = {
     get: (key) => data.has(key) ? JSON.parse(JSON.stringify(data.get(key))) : undefined,
     set: (key, value) => data.set(key, JSON.parse(JSON.stringify(value))),
@@ -349,7 +353,6 @@ const ok = (msg) => console.log(`✓ ${++n}. ${msg}`)
     id: "old-format", note: "合成测试", createdAt: "2026-11-01T00:00:00Z" }
   T.upsertTrip(base)
   T.upsertTrip({ ...base, id: "later", departTime: "12:00" })
-  const now = new Date("2026-11-15T08:00:00").getTime()
   assert.strictEqual(T.nextTrip(now).id, "old-format")
   T.archiveTrip(base.id)
   const saved = T.listTrips().find((t) => t.id === base.id)
@@ -365,8 +368,11 @@ const ok = (msg) => console.log(`✓ ${++n}. ${msg}`)
   assert.strictEqual(T.nextTrip(now), null)
   assert.strictEqual(T.widgetSnapshot().trip, null)
   assert.ok(reloads > 0)
-  delete global.Storage
-  delete global.Widget
+  } finally {
+    Date.now = realDateNow
+    delete global.Storage
+    delete global.Widget
+  }
   ok("旧记录兼容、归档保留、Widget排除、清空保留归档正确")
 }
 

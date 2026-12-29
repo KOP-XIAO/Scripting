@@ -234,6 +234,29 @@ test('flight review keeps plain airport labels and has no rail status legend', a
   }
 });
 
+test('English boarding pass flows through the real photo OCR draft and save pipeline', async () => {
+  const f = fixture([
+    'BOARDING PASS', 'FLIGHT: CA1234', 'FROM: SFO', 'TO: JFK',
+    'DEPARTURE: 08:00', 'ARRIVAL: 10:20', 'BOARDING TIME: 07:20',
+    'GATE: C12', 'SEAT: 32A',
+  ].join('\n'));
+  await f.ocr();
+  for (const [field, value] of [
+    ['航班号', 'CA1234'], ['出发机场', 'SFO'], ['到达机场', 'JFK'],
+    ['起飞时间', '08:00'], ['到达时间', '10:20'], ['登机口', 'C12'],
+    ['座位号', '32A'], ['登机时间', '07:20'],
+  ]) assert.equal(f.one('TextField', field).props.value, value, field);
+  assert.equal(f.nodes().some(node => node.type === f.StationStateBadge), false);
+  f.one('Button', '保存行程').props.action();
+  const saved = f.storage.get('rail.trips');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].mode, 'flight');
+  assert.equal(saved[0].fromPlace, 'SFO');
+  assert.equal(saved[0].toPlace, 'JFK');
+  assert.equal(saved[0].boardingTime, '07:20');
+  assert.equal(f.reloads, 1);
+});
+
 test('save preserves parsed metadata, clean values, and the unmodified OCR text', async () => {
   const raw = screenshot('过深圳北 → 终香港西九龙') +
     '\n经停站\n起 广州南 始发 08:20\n过 深圳北 08:58 09:00 2分\n终 香港西九龙 09:18 终到';
