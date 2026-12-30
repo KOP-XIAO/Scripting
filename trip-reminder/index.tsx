@@ -105,13 +105,14 @@ const EMPTY_DRAFT: ParsedTrip = {
 }
 
 // 首页与归档共用同一套字段与校验入口。
-function draftFormRows({ draft, draftId, draftNote, rawText, showRaw, notice, patch, setDraftNote, setShowRaw, saveDraft, cancelDraft }: {
+function draftFormRows({ draft, draftId, draftNote, rawText, showRaw, notice, editingTrip, patch, setDraftNote, setShowRaw, saveDraft, cancelDraft }: {
   draft: ParsedTrip | null
   draftId: string | null
   draftNote: string
   rawText: string
   showRaw: boolean
   notice: string
+  editingTrip?: TripRecord
   patch: (values: Partial<ParsedTrip>) => void
   setDraftNote: (value: string) => void
   setShowRaw: (value: boolean) => void
@@ -133,6 +134,17 @@ function draftFormRows({ draft, draftId, draftNote, rawText, showRaw, notice, pa
       background="rgba(127,127,127,0.10)"
       clipShape={{ type: "rect", cornerRadius: 12, style: "continuous" }}
     >
+      {editingTrip ? <VStack alignment="leading" spacing={4}>
+        <Text font="headline" lineLimit={2}>
+          {`${editingTrip.code || modeLabel(editingTrip.mode)} · ${routeText(editingTrip)}`}
+        </Text>
+        <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>
+          {[
+            `${monthDayText(editingTrip.departDate)} ${weekdayText(editingTrip.departDate)}`.trim(),
+            `${editingTrip.departTime || "--:--"} → ${editingTrip.arriveTime || "--:--"}`,
+          ].filter(Boolean).join(" · ")}
+        </Text>
+      </VStack> : null}
       {notice ? (
         <HStack spacing={6}>
           <Image systemName="info.circle" font={11} foregroundStyle="systemBlue" />
@@ -341,7 +353,7 @@ function ArchivePage({ trips, passengerMode, hideSeatNumber, theme, onTripsChang
     updateRecords(deleteTrip(trip.id))
     if (draft?.id === trip.id) cancelDraft()
   }
-  return <List navigationTitle="归档记录" navigationBarTitleDisplayMode="inline">
+  return <List navigationTitle={draft ? `编辑 ${draft.code || "行程"}` : "归档记录"} navigationBarTitleDisplayMode="inline">
     <Section title="出行统计" footer={<Text font="caption" foregroundStyle="secondaryLabel">
       每条归档记录计 1 次行程，不按乘客人数计数；包含手动归档的未来行程，仅代表已记录，未核实是否实际完成。
     </Text>}>
@@ -366,7 +378,8 @@ function ArchivePage({ trips, passengerMode, hideSeatNumber, theme, onTripsChang
       {records.length === 0 ? <Text foregroundStyle="secondaryLabel">暂无归档记录。</Text> : filtered.length === 0 ? <Text foregroundStyle="secondaryLabel">没有匹配的归档记录，可清除筛选。</Text> : filtered.flatMap(({ trip: t, serial }) => {
         if (draft?.id === t.id) return draftFormRows({
           draft, draftId: draft.id, draftNote, rawText: "", showRaw: false,
-          notice: "编辑归档行程，保存后仍保留在归档中。",
+          notice: "上方为原始行程；保存后仍保留在归档中。",
+          editingTrip: t,
           patch, setDraftNote, setShowRaw: () => {}, saveDraft, cancelDraft,
         })
         return [<VStack key={t.id} alignment="leading" spacing={4}

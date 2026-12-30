@@ -414,6 +414,31 @@ test('tapping an archive row saves shared fields in place without losing archive
   f.one('Section', '行程列表 (1)');
 });
 
+test('archive editing keeps the original trip identity visible while draft fields change', () => {
+  const trips = archiveFixtureTrips(), f = fixture('', { trips }), archive = f.mountArchive();
+  archiveRow(archive, trips[0].id).props.onTapGesture();
+  archive.render();
+  const head = archive.nodes().find(node => node.type === 'VStack' && node.props.key === 'head');
+  assert.ok(head, 'archive editor must retain its header card');
+  const identity = archive.texts(head);
+  assert.ok(identity.includes('G1234 · 深圳北 → 香港西九龙'));
+  assert.ok(identity.some(text => text.includes('6月18日') && text.includes('09:00 → 09:18')));
+  assert.equal(archive.nodes().find(node => node.type === 'List').props.navigationTitle, '编辑 G1234');
+  for (const [title, value] of [['车次', 'G9999'], ['出发车站', '修改中的车站'], ['日期', '2099-07-01'], ['发车时间', '10:00']]) {
+    archive.one('TextField', title).props.onChanged(value);
+  }
+  archive.render();
+  const updatedIdentity = archive.texts(archive.nodes().find(node => node.type === 'VStack' && node.props.key === 'head'));
+  assert.ok(updatedIdentity.includes('G1234 · 深圳北 → 香港西九龙'), 'identity must name the original selected record');
+  assert.ok(updatedIdentity.some(text => text.includes('6月18日') && text.includes('09:00 → 09:18')));
+  assert.equal(archive.one('TextField', '车次').props.value, 'G9999', 'editable fields still use the draft');
+  assert.equal(archive.nodes().find(node => node.type === 'List').props.navigationTitle, '编辑 G9999');
+  archive.one('Button', '放弃').props.action();
+  archive.render();
+  assert.equal(archive.nodes().find(node => node.type === 'List').props.navigationTitle, '归档记录');
+  assert.deepEqual(JSON.parse(JSON.stringify(f.storage.get('rail.trips'))), JSON.parse(JSON.stringify(trips)), 'identity display must not alter saved data');
+});
+
 test('swipe edit reuses flight fields and cancellation keeps storage, archive and home unchanged', () => {
   const trips = archiveFixtureTrips(), f = fixture('', { trips }), archive = f.mountArchive();
   const actions = archiveRow(archive, trips[1].id).props.trailingSwipeActions;
@@ -421,6 +446,8 @@ test('swipe edit reuses flight fields and cancellation keeps storage, archive an
   assert.deepEqual(Array.from(actions.actions, button => button.props.title), ['删除', '编辑']);
   actions.actions[1].props.action();
   archive.render();
+  const head = archive.nodes().find(node => node.type === 'VStack' && node.props.key === 'head');
+  assert.ok(archive.texts(head).includes('CA1234 · 测试机场甲 → 测试机场乙'));
   for (const title of ['航班号', '航空公司', '出发机场', '到达机场', '日期', '起飞时间', '到达时间',
     '历时（分钟）', '登机口', '航站楼', '登机时间', '值机柜台', '座位号', '舱位', '行李转盘', '乘机人', '备注']) archive.one('TextField', title);
   assert.equal(archive.nodes().some(node => node.type === archive.StationStateBadge), false);
@@ -428,6 +455,8 @@ test('swipe edit reuses flight fields and cancellation keeps storage, archive an
   archive.one('TextField', '起飞时间').props.onChanged('12:00');
   archive.one('TextField', '备注').props.onChanged('放弃的备注');
   archive.render();
+  assert.ok(archive.texts(archive.nodes().find(node => node.type === 'VStack' && node.props.key === 'head'))
+    .includes('CA1234 · 测试机场甲 → 测试机场乙'), 'flight identity must remain anchored to the original record');
   archive.one('Button', '放弃').props.action();
   archive.render();
   assert.deepEqual(JSON.parse(JSON.stringify(f.storage.get('rail.trips'))), JSON.parse(JSON.stringify(trips)));
