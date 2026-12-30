@@ -248,6 +248,26 @@ function parseFlightPlaces(text: string): { from: string; to: string; terminal: 
     }
   }
 
+  // 航旅纵横卡片：13:00 北京大兴 / 16:15 深圳宝安T3，时间与城市可拆行。
+  const schedule: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^([01]?\d|2[0-3])\s*:\s*([0-5]\d)\s*(.*)$/)
+    if (!m) continue
+    let place = cleanFlightPlace(m[3])
+    if (!place && !m[3].trim() && i + 1 < lines.length) {
+      const next = lines[i + 1]
+      if (!/^(?:[01]?\d|2[0-3])\s*:\s*[0-5]\d/.test(next)) {
+        place = cleanFlightPlace(next)
+        if (place) i += 1
+      }
+    }
+    if (place) schedule.push(place)
+  }
+  if (schedule.length === 2 && schedule[0] !== schedule[1]) {
+    return { from: schedule[0], to: schedule[1], terminal: terminalOf(schedule[0], schedule[1]) }
+  }
+  if (schedule.length > 2) return { from: "", to: "", terminal: "" }
+
   // 仅接受相邻或夹一个时钟的成对城市行；说明文字或单一城市不能补出完整区间。
   for (let i = 0; i + 1 < lines.length; i++) {
     const from = cleanFlightPlace(lines[i])
@@ -440,12 +460,20 @@ function parseFlight(text: string, flat: string, now: Date, candidates: OCRCandi
   const checkIn = checkM ? checkM[1].replace(/\s+/g, "") : ""
 
   const seatM = up.match(/(?:座位\s*(?:号)?|\bSEAT(?:\s+NO\.?)?\b)\s*[:：]?\s*(\d{1,3}\s*[A-Z])/)
-  const seatNo = seatM ? seatM[1].replace(/\s+/g, "") : ""
+  let seatNo = seatM ? seatM[1].replace(/\s+/g, "") : ""
+  if (!seatNo) {
+    const bareSeat = [...up.matchAll(/\b(\d{1,3}\s*[A-Z])\b/g)]
+      .find((match) => match[1].replace(/\s+/g, "") !== gate)
+    if (bareSeat) seatNo = bareSeat[1].replace(/\s+/g, "")
+  }
   const seatClass = (flat.match(/(超级经济舱|经济舱|公务舱|商务舱|头等舱)/) ?? ["", ""])[1]
 
   const baggage = (flat.match(/行李(?:转盘|提取处|转盘号)\s*[:\s]*(\d{1,2})/) ?? ["", ""])[1]
   const passenger = (flat.match(/(?:乘机人|旅客|乘客)\s*[:\s]*([\u4e00-\u9fa5]{1,6}|[A-Za-z]{2,20})/) ?? ["", ""])[1]
   const terminal = places.terminal || (flat.match(/\b(T[1-4])\b/) ?? ["", ""])[1]
+  const departTime = departure?.value ?? times[0] ?? ""
+  const arriveTime = arrival?.value ?? times[1] ?? ""
+  const durationMin = parseDuration(flat) || tripDurationMinutes({ durationMin: 0, departTime, arriveTime })
 
   return {
     mode: "flight",
@@ -454,9 +482,9 @@ function parseFlight(text: string, flat: string, now: Date, candidates: OCRCandi
     fromPlace: places.from,
     toPlace: places.to,
     departDate: parseDate(flat, now),
-    departTime: departure?.value ?? times[0] ?? "",
-    arriveTime: arrival?.value ?? times[1] ?? "",
-    durationMin: parseDuration(flat),
+    departTime,
+    arriveTime,
+    durationMin,
     gate,
     terminal,
     checkIn,

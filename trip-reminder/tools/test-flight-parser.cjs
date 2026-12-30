@@ -158,4 +158,60 @@ test("candidates never override complete text or conflicting partial routes", ()
   assert.equal(matching.toPlace, "上海")
 })
 
+test("Hanglv Zongheng detail keeps scheduled route, seat and duration ahead of actual arrival", () => {
+  const text = [
+    "南方航空CZ3152", "北京大兴-深圳宝安T3", "计划2026-12-27 13:00-16:15",
+    "实际到达时间 15:53", "54K", "舱位 经济舱（V）", "⑦ 航班已到达 2026-12-27 15:53",
+  ].join("\n")
+  const trip = parse(text)
+  assert.equal(trip.mode, "flight")
+  assert.equal(trip.code, "CZ3152")
+  assert.equal(trip.carrier, "南方航空")
+  assert.equal(trip.fromPlace, "北京大兴")
+  assert.equal(trip.toPlace, "深圳宝安T3")
+  assert.equal(trip.departDate, "2026-12-27")
+  assert.equal(trip.departTime, "13:00")
+  assert.equal(trip.arriveTime, "16:15")
+  assert.equal(trip.durationMin, 195)
+  assert.equal(trip.seatNo, "54K")
+  assert.equal(trip.seatClass, "经济舱")
+  assert.equal(trip.terminal, "T3")
+  evidence("hanglv-detail", trip)
+})
+
+test("Hanglv Zongheng card combines time and city in order without borrowing another endpoint", () => {
+  for (const text of [
+    "12-27\n2026\n南方航空 CZ3152\n13:00\n北京大兴\n16:15 深圳宝安T3",
+    "CZ3152\n13:00 北京大兴\n16:15 深圳宝安T3",
+    "CZ3152\n13:00\n北京大兴\n16:15\n深圳宝安T3",
+  ]) {
+    const trip = parse(text)
+    assert.equal(trip.fromPlace, "北京大兴", text)
+    assert.equal(trip.toPlace, "深圳宝安T3", text)
+    assert.equal(trip.departTime, "13:00", text)
+    assert.equal(trip.arriveTime, "16:15", text)
+    assert.equal(trip.durationMin, 195, text)
+  }
+  for (const text of [
+    "CZ3152\n13:00 北京大兴",
+    "CZ3152\n13:00 北京大兴\n16:15 深圳宝安T3\n17:00 广州",
+  ]) {
+    const trip = parse(text)
+    assert.equal(trip.fromPlace, "", text)
+    assert.equal(trip.toPlace, "", text)
+  }
+  const reverse = parse("CZ3152\n13:00 深圳宝安T3\n16:15 北京大兴")
+  assert.equal(reverse.fromPlace, "深圳宝安T3")
+  assert.equal(reverse.toPlace, "北京大兴")
+})
+
+test("standalone seat code does not steal an already recognized boarding gate", () => {
+  const trip = parse("CA1234\n北京 → 上海\n08:00\n10:20\nGATE C12\n54K")
+  assert.equal(trip.gate, "C12")
+  assert.equal(trip.seatNo, "54K")
+  const gateOnly = parse("CA1234\n北京 → 上海\n08:00\n10:20\nGATE C12")
+  assert.equal(gateOnly.gate, "C12")
+  assert.equal(gateOnly.seatNo, "")
+})
+
 console.log(`Flight parser assertions passed: ${count} groups`)
