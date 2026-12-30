@@ -730,7 +730,7 @@ function View() {
       </Tab>
       <Tab title="统计" systemImage="chart.bar.xaxis" value="statistics">
       <NavigationStack>
-        <TripStatisticsPage theme={theme} records={trips} onClose={dismiss} />
+        <TripStatisticsPage theme={theme} records={trips} onClose={dismiss} onRefresh={refresh} />
       </NavigationStack>
       </Tab>
       <Tab title="设置" systemImage="gearshape.fill" value="settings">

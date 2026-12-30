@@ -257,7 +257,7 @@ test('statistics share one continuous themed scroll surface with internal headin
           `unthemed statistics text: ${f.texts(node).join('')}`);
       }
       const filters = f.detail.nodes().filter(node => node.type === 'Button');
-      assert.equal(filters.length, 6);
+      assert.equal(filters.length, 7);
        const paired = content.props.children.flat(Infinity)[0];
        assert.equal(paired.type, 'HStack');
        assert.equal(f.nodes(paired).filter(node => node.type === 'Button').length, 2);
@@ -703,7 +703,7 @@ test('filter control labels stay readable across all theme and accent combinatio
     for (const accentKey of Object.keys(catalog.exports.ACCENTS)) {
       const f = fixture(records(), themeKey, accentKey), theme = f.detailElement.props.theme;
       const buttons = f.detail.nodes().filter(node => node.type === 'Button' && node.props.buttonStyle === 'plain');
-      assert.equal(buttons.length, 6, 'year, mode, range, dimension, measure and place-metric controls must all be present');
+      assert.equal(buttons.length, 7, 'year, mode, range, dimension, measure, place-metric and recalculation controls must all be present');
       for (const button of buttons) {
         const label = f.nodes(button).find(node => node.type === 'Text' && node.props.foregroundStyle === theme.ink);
         assert.ok(label, `${themeKey}/${accentKey} must use the theme body color for its control label`);
@@ -719,6 +719,36 @@ test('filter control labels stay readable across all theme and accent combinatio
     }
   }
   console.log(`Filter control minimum contrast: ${minimum.toFixed(2)}:1 (${worst})`);
+});
+
+test('airport aliases unify in the UI and manual recalculation refreshes records without rewriting them', () => {
+  const trips = [
+    trip('outbound', { mode: 'flight', fromPlace: '北京大兴', toPlace: '深圳宝安T3', terminal: 'T3' }),
+    trip('return', { mode: 'flight', fromPlace: '深圳宝安 T3', toPlace: '北京首都国际机场', terminal: 'T2' }),
+  ];
+  const f = fixture(trips);
+  const places = f.texts(statsBlock(f, '常用车站与机场'));
+  assert.equal(places.filter(text => text === '深圳宝安').length, 1, 'only one normalized Shenzhen airport row should render');
+  assert.equal(places.filter(text => text === '深圳宝安 T3' || text === '深圳宝安T3').length, 0);
+  assert.ok(places.some(text => text.includes('出发 1 次 · 到达 1 次')));
+  assert.ok(f.detail.texts().some(text => text.includes('3 处')));
+  let refreshCount = 0;
+  const props = { theme: f.exports.THEMES.ticket, records: trips, onRefresh: () => {
+    refreshCount += 1;
+    props.records = f.storage.get('rail.trips');
+  } };
+  const page = f.mount({ type: f.exports.TripStatisticsPage, props }, true);
+  const button = page.nodes().find(node => node.type === 'Button' && f.texts(node).includes('重新计算统计'));
+  assert.ok(button, 'manual recalculation control must be available');
+  const before = JSON.stringify(f.storage.get('rail.trips'));
+  f.storage.get('rail.trips')[0].fromPlace = '北京首都';
+  button.props.action();
+  page.render();
+  assert.equal(refreshCount, 1);
+  assert.ok(page.texts().includes('已重新计算 2 条行程'));
+  assert.ok(page.texts().includes('北京首都'));
+  assert.equal(JSON.stringify(f.storage.get('rail.trips').filter((_, index) => index === 1)), JSON.stringify([trips[1]]), 'button must not rewrite trip records');
+  assert.equal(JSON.parse(before)[1].terminal, 'T2', 'terminal metadata remains intact');
 });
 
 test('statistics Tab receives live parent records and standalone props honor title and optional close', () => {

@@ -368,6 +368,7 @@ test('statistics has a dedicated native tab and receives fresh parent records af
     const page = f.nodes(tab).find(node => typeof node.type === 'function' && Array.isArray(node.props.records));
     assert.ok(page, 'statistics tab must render the real statistics page');
     assert.equal(typeof page.props.onClose, 'function');
+    assert.equal(typeof page.props.onRefresh, 'function', 'manual recalculation must use the parent storage refresh callback');
     return page;
   };
   assert.equal(statisticsPage().props.records.length, 3);

@@ -91,11 +91,32 @@ test("rail marker normalization preserves true station names", () => {
   assert.deepEqual(stats.places.map((p) => p.name).sort(), ["始兴", "发耳", "到保", "北京南"].sort())
 })
 
-test("airports are trimmed exactly and retain Chinese names, markers and terminal suffixes", () => {
+test("airport statistics normalize terminal and airport suffixes without rail marker stripping", () => {
   const stats = archiveStatistics([
     trip({ mode: "flight", fromPlace: " 过海国际机场T3 ", toPlace: "航空站" }),
   ])
-  assert.deepEqual(stats.places.map((p) => p.name).sort(), ["过海国际机场T3", "航空站"].sort())
+  assert.deepEqual(stats.places.map((p) => p.name).sort(), ["过海", "航空站"].sort())
+})
+
+test("airport identities merge spacing, terminal and airport suffix variants without changing source trips", () => {
+  const records = [
+    trip({ id: "outbound", mode: "flight", fromPlace: "北京大兴", toPlace: "深圳宝安T3", terminal: "T3" }),
+    trip({ id: "return-a", mode: "flight", fromPlace: "深圳宝安 T3", toPlace: "北京首都国际机场", terminal: "T2" }),
+    trip({ id: "return-b", mode: "flight", fromPlace: "深圳宝安机场", toPlace: "北京首都 T2", terminal: "T2" }),
+  ]
+  const before = JSON.stringify(records)
+  const stats = archiveStatistics(records)
+  const insights = archiveInsights(records)
+  assert.equal(stats.uniquePlaceCount, 3)
+  assert.deepEqual(stats.places.find((p) => p.name === "深圳宝安"), { mode: "flight", name: "深圳宝安", departures: 2, arrivals: 1, total: 3 })
+  assert.deepEqual(stats.places.find((p) => p.name === "北京首都"), { mode: "flight", name: "北京首都", departures: 0, arrivals: 2, total: 2 })
+  assert.deepEqual(stats.places.find((p) => p.name === "北京大兴"), { mode: "flight", name: "北京大兴", departures: 1, arrivals: 0, total: 1 })
+  assert.deepEqual(insights.routes.map((route) => [route.from, route.to, route.total]), [
+    ["深圳宝安", "北京首都", 2], ["北京大兴", "深圳宝安", 1],
+  ])
+  assert.equal(records[0].terminal, "T3")
+  assert.equal(records[1].terminal, "T2")
+  assert.equal(JSON.stringify(records), before)
 })
 
 test("unknown endpoints are skipped and timetable intermediate stops are not counted", () => {
@@ -287,12 +308,12 @@ test("routes normalize exact endpoints, retain direction and mode, and track kno
     trip({ id: "terminal", mode: "flight", fromPlace: "北京南T3", toPlace: "天津南", durationMin: 80 }),
   ]
   const insights = archiveInsights(records)
-  assert.equal(insights.routes.length, 5)
-  assert.deepEqual(insights.routes[0], { mode: "rail", from: "北京南", to: "天津南", total: 2, totalMinutes: 40, knownDurationCount: 1 })
+  assert.equal(insights.routes.length, 4)
+  assert.deepEqual(insights.routes.find((route) => route.mode === "rail" && route.from === "北京南"),
+    { mode: "rail", from: "北京南", to: "天津南", total: 2, totalMinutes: 40, knownDurationCount: 1 })
   assert.ok(insights.routes.some((r) => r.from === "天津南" && r.to === "北京南" && r.total === 1))
-  assert.ok(insights.routes.some((r) => r.mode === "flight" && r.from === "北京南"))
+  assert.ok(insights.routes.some((r) => r.mode === "flight" && r.from === "北京南" && r.total === 2 && r.totalMinutes === 140))
   assert.ok(insights.routes.some((r) => r.from === "北京"))
-  assert.ok(insights.routes.some((r) => r.from === "北京南T3"))
   assert.deepEqual(insights.routes, archiveInsights([...records].reverse()).routes)
 })
 
@@ -435,7 +456,7 @@ test("breakdown dimensions use actual endpoints and code, retaining exact statio
   assert.deepEqual(archiveTrendBreakdown(records, {}, "arrival").series, [
     { key: "rail:天津南", label: "天津南 · 火车", total: 2, totalMinutes: 120, knownDurationCount: 2 },
     { key: "rail:到保", label: "到保 · 火车", total: 1, totalMinutes: 60, knownDurationCount: 1 },
-    { key: "flight:过海国际机场T3", label: "过海国际机场T3 · 航班", total: 1, totalMinutes: 60, knownDurationCount: 1 },
+    { key: "flight:过海", label: "过海 · 航班", total: 1, totalMinutes: 60, knownDurationCount: 1 },
   ])
   assert.deepEqual(archiveTrendBreakdown(records, {}, "code").series, [
     { key: "rail:G1234", label: "G1234 · 火车", total: 2, totalMinutes: 120, knownDurationCount: 2 },

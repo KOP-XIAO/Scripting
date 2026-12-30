@@ -63,7 +63,7 @@ function FilterControl({ label, icon, theme, action }: { label: string; icon: st
 }
 
 /** Pure native view, also used by the desktop layout preview. */
-export function TripStatisticsContent({ insights, theme, placeMetric = "total", timeline, trendDays, trendMonths = timeline?.granularity === "week" ? 3 : insights.months.length > 3 ? 12 : insights.months.length === 1 ? 1 : 3, onChooseYear, onChooseMode, onChoosePlaceMetric, onChooseTrend, breakdown, breakdownDimension = "departure", onChooseBreakdownDimension, measure = "count", onChooseMeasure, title = "出行统计", onClose, showAllPeriods = false, onTogglePeriods, showMoreAnalysis = false, onToggleMoreAnalysis }: {
+export function TripStatisticsContent({ insights, theme, placeMetric = "total", timeline, trendDays, trendMonths = timeline?.granularity === "week" ? 3 : insights.months.length > 3 ? 12 : insights.months.length === 1 ? 1 : 3, onChooseYear, onChooseMode, onChoosePlaceMetric, onChooseTrend, breakdown, breakdownDimension = "departure", onChooseBreakdownDimension, measure = "count", onChooseMeasure, title = "出行统计", onClose, showAllPeriods = false, onTogglePeriods, showMoreAnalysis = false, onToggleMoreAnalysis, onRecalculate, recalculationNotice = "" }: {
   insights: ArchiveInsights
   measure?: TrendMeasure
   onChooseMeasure?: () => void
@@ -80,6 +80,8 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
   onTogglePeriods?: (value: boolean) => void
   showMoreAnalysis?: boolean
   onToggleMoreAnalysis?: (value: boolean) => void
+  onRecalculate?: () => void
+  recalculationNotice?: string
   trendMonths?: 1 | 3 | 12
   onChooseTrend?: () => void
   onChooseYear?: () => void
@@ -136,6 +138,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
       <FilterControl label={yearLabel} icon="calendar" theme={theme} action={onChooseYear} />
       <FilterControl label={modeFilterLabel} icon="tram.fill" theme={theme} action={onChooseMode} />
     </HStack>
+    {onRecalculate ? <FilterControl label={recalculationNotice || "重新计算统计"} icon="arrow.clockwise" theme={theme} action={onRecalculate} /> : null}
     <StatsBlock theme={theme} title="出行概览" icon="chart.bar" footer={<Text font="caption" foregroundStyle={theme.sub}>{summary.total ? `${insights.routes.length} 条常用路线 · ${durationCoverage}` : "当前范围没有归档行程。可切换年份或出行方式，或先在首页归档一段行程。"}</Text>}>
       <VStack alignment="leading" spacing={12}>
         <HStack alignment="top" spacing={12}>
@@ -266,13 +269,14 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
   </ZStack>
 }
 
-export function TripStatisticsPage({ theme, records: liveRecords, onClose, title = "出行统计", today }: { theme: Theme; records?: TripRecord[]; onClose?: () => void; title?: string; today?: string }) {
+export function TripStatisticsPage({ theme, records: liveRecords, onClose, title = "出行统计", today, onRefresh }: { theme: Theme; records?: TripRecord[]; onClose?: () => void; title?: string; today?: string; onRefresh?: () => void }) {
   const [year, setYear] = useState<number | null>(null)
   const [mode, setMode] = useState<"all" | TripMode>("all")
   const [placeMetric, setPlaceMetric] = useState<PlaceMetric>("total")
   const [range, setRange] = useState<30 | 90 | 12>(90)
   const [showAllPeriods, setShowAllPeriods] = useState(false)
   const [showMoreAnalysis, setShowMoreAnalysis] = useState(false)
+  const [recalculationNotice, setRecalculationNotice] = useState("")
   const [breakdownDimension, setBreakdownDimension] = useState<ArchiveTrendDimension>("departure")
   const [measure, setMeasure] = useState<TrendMeasure>("count")
   const records = liveRecords ?? listTrips()
@@ -307,7 +311,12 @@ export function TripStatisticsPage({ theme, records: liveRecords, onClose, title
     const index = await Dialog.actionSheet({ title: "选择图表指标", actions: [{ label: "出行次数" }, { label: "累计时长" }], cancelButton: true })
     if (index != null && index >= 0 && index < values.length) setMeasure(values[index])
   }
+  const recalculate = () => {
+    onRefresh?.()
+    setRecalculationNotice(`已重新计算 ${insights.summary.total} 条行程`)
+  }
   return <TripStatisticsContent insights={insights} theme={theme} title={title} onClose={onClose} measure={measure} onChooseMeasure={() => void chooseMeasure()} placeMetric={placeMetric} trendDays={range === 12 ? undefined : range} trendMonths={range === 12 ? 12 : undefined}
+    onRecalculate={recalculate} recalculationNotice={recalculationNotice}
     showAllPeriods={showAllPeriods} onTogglePeriods={setShowAllPeriods}
     showMoreAnalysis={showMoreAnalysis} onToggleMoreAnalysis={setShowMoreAnalysis}
     timeline={timeline} breakdownDimension={breakdownDimension} onChooseBreakdownDimension={() => void chooseBreakdownDimension()}

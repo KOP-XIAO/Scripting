@@ -78,9 +78,10 @@ function durationMinutes(trip: TripRecord): number {
 
 function placeName(mode: TripMode, value: unknown): string {
   const raw = typeof value === "string" ? value : ""
+  // 统计按机场实体归一化；行程中的原名和航站楼字段不改写。
   const name = mode === "rail"
     ? stripRailStationMarker(raw).replace(/站$/, "").trim()
-    : raw.trim()
+    : raw.replace(/\s+/g, "").replace(/T[1-4]$/i, "").replace(/(?:国际)?机场$/, "")
   return /^(?:[-—–?？]+|未知|未识别|待补(?:全)?)$/.test(name) ? "" : name
 }
 
