@@ -44,6 +44,7 @@ import {
   missingFields,
   monthDayText,
   modeLabel,
+  modeSymbol,
   parseTripText,
   railStationState,
   routeText,
@@ -135,9 +136,12 @@ function draftFormRows({ draft, draftId, draftNote, rawText, showRaw, notice, ed
       clipShape={{ type: "rect", cornerRadius: 12, style: "continuous" }}
     >
       {editingTrip ? <VStack alignment="leading" spacing={4}>
-        <Text font="headline" lineLimit={2}>
-          {`${editingTrip.code || modeLabel(editingTrip.mode)} · ${routeText(editingTrip)}`}
-        </Text>
+        <HStack spacing={6}>
+          <Image systemName={modeSymbol(editingTrip.mode)} font={15} foregroundStyle="systemBlue" accessibilityLabel={modeLabel(editingTrip.mode)} />
+          <Text font="headline" lineLimit={2}>
+            {`${editingTrip.code || modeLabel(editingTrip.mode)} · ${routeText(editingTrip)}`}
+          </Text>
+        </HStack>
         <Text font="caption" foregroundStyle="secondaryLabel" lineLimit={2}>
           {[
             `${monthDayText(editingTrip.departDate)} ${weekdayText(editingTrip.departDate)}`.trim(),
@@ -395,6 +399,7 @@ function ArchivePage({ trips, passengerMode, hideSeatNumber, theme, onTripsChang
               clipShape={{ type: "rect", cornerRadius: 7 }} accessibilityLabel={`归档序号 ${serial}`}>
               {String(serial).padStart(2, "0")}
             </Text>
+            <Image systemName={modeSymbol(t.mode)} font={14} foregroundStyle={theme.accent} accessibilityLabel={modeLabel(t.mode)} />
             <Text font="headline" lineLimit={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>{t.code || "—"} · {routeText(t)}</Text>
           </HStack>
           <Text font="caption" foregroundStyle="secondaryLabel">{[
@@ -573,8 +578,6 @@ function View() {
     setPassengerMode(mode)
   }
 
-  const modeIcon = (m: TripMode) => (m === "flight" ? "airplane.departure" : "tram.fill")
-
   const draftRows = () => draftFormRows({
     draft, draftId, draftNote, rawText, showRaw, notice, patch, setDraftNote, setShowRaw, saveDraft, cancelDraft,
   })
@@ -681,9 +684,10 @@ function View() {
                 >
                   <HStack spacing={6}>
                     <Image
-                      systemName={modeIcon(t.mode)}
+                      systemName={modeSymbol(t.mode)}
                       font={12}
                       foregroundStyle="systemBlue"
+                      accessibilityLabel={modeLabel(t.mode)}
                     />
                     <Text font="headline" monospaced foregroundStyle="systemBlue">
                       {t.code || "—"}

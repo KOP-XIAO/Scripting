@@ -416,10 +416,13 @@ test('tapping an archive row saves shared fields in place without losing archive
 
 test('archive editing keeps the original trip identity visible while draft fields change', () => {
   const trips = archiveFixtureTrips(), f = fixture('', { trips }), archive = f.mountArchive();
+  assert.ok(archive.nodes(archiveRow(archive, trips[0].id)).some(node => node.type === 'Image' && node.props.systemName === 'tram.fill' && node.props.accessibilityLabel === '火车'));
+  assert.ok(archive.nodes(archiveRow(archive, trips[1].id)).some(node => node.type === 'Image' && node.props.systemName === 'airplane.departure' && node.props.accessibilityLabel === '航班'));
   archiveRow(archive, trips[0].id).props.onTapGesture();
   archive.render();
   const head = archive.nodes().find(node => node.type === 'VStack' && node.props.key === 'head');
   assert.ok(head, 'archive editor must retain its header card');
+  assert.ok(archive.nodes(head).some(node => node.type === 'Image' && node.props.systemName === 'tram.fill'));
   const identity = archive.texts(head);
   assert.ok(identity.includes('G1234 · 深圳北 → 香港西九龙'));
   assert.ok(identity.some(text => text.includes('6月18日') && text.includes('09:00 → 09:18')));
@@ -448,6 +451,7 @@ test('swipe edit reuses flight fields and cancellation keeps storage, archive an
   archive.render();
   const head = archive.nodes().find(node => node.type === 'VStack' && node.props.key === 'head');
   assert.ok(archive.texts(head).includes('CA1234 · 测试机场甲 → 测试机场乙'));
+  assert.ok(archive.nodes(head).some(node => node.type === 'Image' && node.props.systemName === 'airplane.departure'));
   for (const title of ['航班号', '航空公司', '出发机场', '到达机场', '日期', '起飞时间', '到达时间',
     '历时（分钟）', '登机口', '航站楼', '登机时间', '值机柜台', '座位号', '舱位', '行李转盘', '乘机人', '备注']) archive.one('TextField', title);
   assert.equal(archive.nodes().some(node => node.type === archive.StationStateBadge), false);

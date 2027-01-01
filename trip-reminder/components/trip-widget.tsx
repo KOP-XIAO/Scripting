@@ -1,12 +1,10 @@
 // 首页、设置预览与中号小组件共用布局、背景、字号及间距。
 import { GeometryReader, HStack, Image, PathShape, Spacer, Text, VStack, ZStack } from "scripting"
-import { countdownText, departTimestamp, durationText, gateLabel, isDepartureToday, monthDayText, weekdayText, type TripMode } from "../services/parse"
+import { countdownText, departTimestamp, durationText, gateLabel, isDepartureToday, modeLabel, modeSymbol, monthDayText, weekdayText } from "../services/parse"
 import { displaySeat, getHideSeatNumber, type TripRecord } from "../services/trips"
 import { type Theme } from "../services/theme"
 import { railJourneyStops, railStationState, type RailStationState } from "../services/rail-stops"
 import { ThemeBackground } from "./theme-background"
-
-const modeIcon = (m: TripMode) => (m === "flight" ? "airplane.departure" : "tram.fill")
 
 export function TripBadge({ trip, theme, now = Date.now() }: { trip: { code: string; departDate: string }; theme: Theme; now?: number }) {
   const today = isDepartureToday(trip.departDate, now)
@@ -92,7 +90,7 @@ function TripBody({ trip, theme, width, height, now, hideSeatNumber }: { trip: T
   return (
     <VStack alignment="leading" spacing={0} frame={{ width, height }}>
       <HStack spacing={6} frame={{ width, height: 24 }}>
-        <Image systemName={modeIcon(trip.mode)} font={14} foregroundStyle={theme.accent} />
+        <Image systemName={modeSymbol(trip.mode)} font={14} foregroundStyle={theme.accent} accessibilityLabel={modeLabel(trip.mode)} />
         <TripBadge trip={trip} theme={theme} now={now} />
         {trip.carrier ? <Text font="caption2" foregroundStyle={theme.sub} lineLimit={1}>{trip.carrier}</Text> : null}
         <Spacer />

@@ -132,6 +132,11 @@ function rankedNames(f) {
   const section = statsBlock(f, '常用车站与机场');
   return section.props.children.flat(Infinity).filter(node => node?.type === 'HStack' && node.props.key).map(node => f.texts(node));
 }
+function assertModeSymbol(f, block, symbol, label) {
+  assert.ok(f.nodes(block).some(node => node.type === 'HStack' && f.texts(node).some(text => text.includes(label)) &&
+    f.nodes(node).some(child => child.type === 'Image' && child.props.systemName === symbol)),
+  `expected ${symbol} beside ${label}`);
+}
 function expandMore(f) {
   const toggle = f.detail.nodes().find(node => node.type === 'Toggle' && node.props.title === '时长、完整度与统计说明');
   assert.ok(toggle, 'secondary analysis must have a native expansion control');
@@ -719,6 +724,26 @@ test('filter control labels stay readable across all theme and accent combinatio
     }
   }
   console.log(`Filter control minimum contrast: ${minimum.toFixed(2)}:1 (${worst})`);
+});
+
+test('rail and flight symbols stay distinct in filters, trends, mode summaries, places and routes', async () => {
+  const f = fixture();
+  assertModeSymbol(f, statsBlock(f, '出行方式'), 'tram.fill', '火车');
+  assertModeSymbol(f, statsBlock(f, '出行方式'), 'airplane.departure', '航班');
+  assertModeSymbol(f, statsBlock(f, '周度趋势'), 'tram.fill', '测试甲 · 火车');
+  assertModeSymbol(f, statsBlock(f, '周度趋势'), 'airplane.departure', '测试机场甲 · 航班');
+  assertModeSymbol(f, statsBlock(f, '常用车站与机场'), 'tram.fill', '火车 · 出发');
+  assertModeSymbol(f, statsBlock(f, '常用车站与机场'), 'airplane.departure', '航班 · 出发');
+  assertModeSymbol(f, statsBlock(f, '常用路线'), 'tram.fill', '火车 · 已知累计');
+  assertModeSymbol(f, statsBlock(f, '常用路线'), 'airplane.departure', '航班 · 已知累计');
+  const filter = () => f.detail.nodes().find(node => node.type === 'Button' && f.texts(node).some(text => text.startsWith('出行方式：')));
+  assert.ok(f.nodes(filter()).some(node => node.type === 'Image' && node.props.systemName === 'square.stack.3d.up'));
+  await f.choose('出行方式：', '航班');
+  assert.ok(f.texts(filter()).includes('出行方式：航班'));
+  assert.ok(f.nodes(filter()).some(node => node.type === 'Image' && node.props.systemName === 'airplane.departure'));
+  await f.choose('出行方式：', '火车');
+  assert.ok(f.texts(filter()).includes('出行方式：火车'));
+  assert.ok(f.nodes(filter()).some(node => node.type === 'Image' && node.props.systemName === 'tram.fill'));
 });
 
 test('airport aliases unify in the UI and manual recalculation refreshes records without rewriting them', () => {

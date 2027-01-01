@@ -1,5 +1,5 @@
 import { Button, GeometryReader, HStack, Image, Rectangle, RoundedRectangle, ScrollView, Spacer, Text, Toggle, VStack, ZStack, useState, type VirtualNode } from "scripting"
-import { modeLabel, type TripMode } from "../services/parse"
+import { modeLabel, modeSymbol, type TripMode } from "../services/parse"
 import { archiveInsights, archiveTrendTimeline, type ArchiveInsights, type ArchiveTrendBreakdown, type ArchiveTrendDimension } from "../services/statistics"
 import type { Theme } from "../services/theme"
 import { listTrips, type TripRecord } from "../services/trips"
@@ -136,7 +136,7 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
     <VStack alignment="leading" spacing={16} frame={{ maxWidth: "infinity", alignment: "leading" }} padding={{ horizontal: 16, top: 12, bottom: 24 }} background={theme.cardTop}>
     <HStack spacing={8}>
       <FilterControl label={yearLabel} icon="calendar" theme={theme} action={onChooseYear} />
-      <FilterControl label={modeFilterLabel} icon="tram.fill" theme={theme} action={onChooseMode} />
+      <FilterControl label={modeFilterLabel} icon={insights.selectedMode === "all" ? "square.stack.3d.up" : modeSymbol(insights.selectedMode)} theme={theme} action={onChooseMode} />
     </HStack>
     {onRecalculate ? <FilterControl label={recalculationNotice || "重新计算统计"} icon="arrow.clockwise" theme={theme} action={onRecalculate} /> : null}
     <StatsBlock theme={theme} title="出行概览" icon="chart.bar" footer={<Text font="caption" foregroundStyle={theme.sub}>{summary.total ? `${insights.routes.length} 条常用路线 · ${durationCoverage}` : "当前范围没有归档行程。可切换年份或出行方式，或先在首页归档一段行程。"}</Text>}>
@@ -178,14 +178,20 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
           </VStack>)}
         </HStack> : <Text font="subheadline" foregroundStyle={theme.sub}>{duration && chartCount > 0 ? "暂无可用时长" : `当前范围没有可绘制的${weekly ? "周次" : "月份"}。归档行程并补全出发日期后，即可查看出行变化。`}</Text>}
         {series.length ? <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          {series.map(item => <HStack key={item.key} spacing={8} accessibilityElement="combine">
-            <RoundedRectangle cornerRadius={4} fill={colors.get(item.key)} frame={{ width: 8, height: 8 }} accessibilityHidden={true} />
-            <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-              <Text font="caption" foregroundStyle={theme.ink} lineLimit={2}>{item.label}</Text>
-              {duration ? <Text font="caption2" foregroundStyle={theme.sub}>{`已知 ${item.knownDurationCount} / ${item.total} 次`}</Text> : null}
-            </VStack>
-            <Text font="caption" monospacedDigit foregroundStyle={theme.ink} lineLimit={1}>{duration ? item.knownDurationCount ? shortMinutes(item.totalMinutes) : "—" : `${item.total} 次`}</Text>
-          </HStack>)}
+          {series.map(item => {
+            const mode = item.key.startsWith("rail:") ? "rail" : item.key.startsWith("flight:") ? "flight" : null
+            return <HStack key={item.key} spacing={8} accessibilityElement="combine">
+              <RoundedRectangle cornerRadius={4} fill={colors.get(item.key)} frame={{ width: 8, height: 8 }} accessibilityHidden={true} />
+              <VStack alignment="leading" spacing={2} frame={{ maxWidth: "infinity", alignment: "leading" }}>
+                <HStack spacing={4}>
+                  {mode ? <Image systemName={modeSymbol(mode)} font={10} foregroundStyle={theme.sub} accessibilityHidden={true} /> : null}
+                  <Text font="caption" foregroundStyle={theme.ink} lineLimit={2}>{item.label}</Text>
+                </HStack>
+                {duration ? <Text font="caption2" foregroundStyle={theme.sub}>{`已知 ${item.knownDurationCount} / ${item.total} 次`}</Text> : null}
+              </VStack>
+              <Text font="caption" monospacedDigit foregroundStyle={theme.ink} lineLimit={1}>{duration ? item.knownDurationCount ? shortMinutes(item.totalMinutes) : "—" : `${item.total} 次`}</Text>
+            </HStack>
+          })}
         </VStack> : null}
         {maximum > 0 && peak ? <Text font="caption" foregroundStyle={theme.sub} lineLimit={2}>{`${duration ? "时长最多" : "最多出行"}：${peak.fullLabel} · ${duration ? shortMinutes(maximum) : `${maximum} 次`}${chartPeriods.filter(item => valueOf(item) === maximum).length > 1 ? "（并列）" : ""}`}</Text> : null}
         {duration ? <Text font="caption" foregroundStyle={theme.sub}>{`图示已知累计 ${minutesText(chartMinutes)} · ${chartKnown === undefined ? "缺失时长不绘制" : `已知 ${chartKnown} 次 / ${chartCount} 次，缺少 ${chartCount - chartKnown} 次`}`}</Text> : null}
@@ -205,9 +211,10 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
       </VStack> : null}
     </StatsBlock>
     <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />
-    <StatsBlock theme={theme} title="出行方式" icon="tram.fill">
+    <StatsBlock theme={theme} title="出行方式" icon="square.stack.3d.up">
       <HStack spacing={16}>{(["rail", "flight"] as TripMode[]).map(mode => <VStack key={mode} alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
         <HStack accessibilityElement="combine">
+          <Image systemName={modeSymbol(mode)} font={13} foregroundStyle={theme.accent} accessibilityHidden={true} />
           <Text foregroundStyle={theme.ink}>{modeLabel(mode)}</Text><Spacer />
           <Text font="subheadline" monospacedDigit foregroundStyle={theme.ink}>{`${summary[mode]} 次 · ${summary.total ? Math.round(summary[mode] / summary.total * 100) : 0}%`}</Text>
         </HStack>
@@ -224,7 +231,10 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
             <Text font="subheadline" monospacedDigit foregroundStyle={theme.ink} lineLimit={1}>{`${place[placeMetric]} 次`}</Text>
           </HStack>
           <FrequencyBar value={place[placeMetric]} maximum={places[0][placeMetric]} theme={theme} />
-          <Text font="caption" foregroundStyle={theme.sub}>{`${modeLabel(place.mode)} · 出发 ${place.departures} 次 · 到达 ${place.arrivals} 次`}</Text>
+          <HStack spacing={4}>
+            <Image systemName={modeSymbol(place.mode)} font={10} foregroundStyle={theme.sub} accessibilityHidden={true} />
+            <Text font="caption" foregroundStyle={theme.sub}>{`${modeLabel(place.mode)} · 出发 ${place.departures} 次 · 到达 ${place.arrivals} 次`}</Text>
+          </HStack>
         </VStack>
       </HStack>) : <Text font="subheadline" foregroundStyle={theme.sub}>当前范围暂无地点记录。补全归档行程的出发 / 到达地点后，即可查看排行。</Text>}
     </StatsBlock>
@@ -236,7 +246,10 @@ export function TripStatisticsContent({ insights, theme, placeMetric = "total", 
           <Text font="subheadline" monospacedDigit foregroundStyle={theme.ink} lineLimit={1}>{`${route.total} 次`}</Text>
         </HStack>
         <FrequencyBar value={route.total} maximum={insights.routes[0].total} theme={theme} />
-        <Text font="caption" foregroundStyle={theme.sub}>{`${modeLabel(route.mode)} · ${route.knownDurationCount ? `已知累计 ${minutesText(route.totalMinutes)}（${route.knownDurationCount} 次）` : "暂无可用时长"}`}</Text>
+        <HStack spacing={4}>
+          <Image systemName={modeSymbol(route.mode)} font={10} foregroundStyle={theme.sub} accessibilityHidden={true} />
+          <Text font="caption" foregroundStyle={theme.sub}>{`${modeLabel(route.mode)} · ${route.knownDurationCount ? `已知累计 ${minutesText(route.totalMinutes)}（${route.knownDurationCount} 次）` : "暂无可用时长"}`}</Text>
+        </HStack>
       </VStack>) : <Text font="subheadline" foregroundStyle={theme.sub}>补全归档行程的起点和终点后，即可查看常用路线。</Text>}
     </StatsBlock>
     <Rectangle fill={theme.accentSoft} frame={{ height: 1 }} accessibilityHidden={true} />

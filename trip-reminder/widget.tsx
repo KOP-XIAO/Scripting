@@ -8,7 +8,8 @@
 import { GeometryReader, HStack, Image, Script, Spacer, Text, VStack, Widget, ZStack } from "scripting"
 import {
   countdownText,
-  type TripMode,
+  modeLabel,
+  modeSymbol,
 } from "./services/parse"
 import { nextTrip } from "./services/trips"
 import { getTheme } from "./services/theme"
@@ -22,8 +23,6 @@ let RUN_URL = ""
 try {
   RUN_URL = Script.createRunSingleURLScheme(SCRIPT_NAME)
 } catch {}
-
-const modeIcon = (m: TripMode) => (m === "flight" ? "airplane.departure" : "tram.fill")
 
 function Background() {
   const theme = getTheme()
@@ -82,7 +81,7 @@ function SmallView() {
         {trip ? (
           <VStack alignment="leading" spacing={4}>
             <HStack spacing={5}>
-              <Image systemName={modeIcon(trip.mode)} font={11} foregroundStyle={theme.accent} />
+              <Image systemName={modeSymbol(trip.mode)} font={11} foregroundStyle={theme.accent} accessibilityLabel={modeLabel(trip.mode)} />
               <TripBadge trip={trip} theme={theme} now={now} />
             </HStack>
             <Text font="title3" fontWeight="bold" monospaced foregroundStyle={theme.ink}>

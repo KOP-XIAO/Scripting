@@ -631,6 +631,10 @@ export function modeLabel(mode: TripMode): string {
   return mode === "flight" ? "航班" : "火车"
 }
 
+export function modeSymbol(mode: TripMode): string {
+  return mode === "flight" ? "airplane.departure" : "tram.fill"
+}
+
 // 识别后自检：返回缺失的关键字段名，供 App 提示手动补全
 export function missingFields(trip: ParsedTrip): string[] {
   const out: string[] = []
