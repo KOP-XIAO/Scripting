@@ -205,6 +205,31 @@ test("Hanglv Zongheng card combines time and city in order without borrowing ano
   assert.equal(reverse.toPlace, "北京大兴")
 })
 
+test("flight header dates are not routes and scheduled airports plus letter counters survive", () => {
+  const text = [
+    "行程1《东航MU5338 01-04周一", "11:30", "计划", "深圳宝安T3", "已值机",
+    "计划13:40", "上海虹桥T2", "计划", "近期执29次，准点25次，取消1次",
+    "值机柜台 F", "登机口 待定", "舱位图 47J",
+  ].join("\n")
+  const trip = parse(text)
+  assert.equal(trip.mode, "flight")
+  assert.equal(trip.code, "MU5338")
+  assert.equal(trip.fromPlace, "深圳宝安T3")
+  assert.equal(trip.toPlace, "上海虹桥T2")
+  assert.equal(trip.departDate, "2027-01-04")
+  assert.equal(trip.departTime, "11:30")
+  assert.equal(trip.arriveTime, "13:40")
+  assert.equal(trip.durationMin, 130)
+  assert.equal(trip.checkIn, "F")
+  assert.equal(trip.gate, "")
+  assert.equal(trip.terminal, "T3")
+  assert.equal(trip.seatNo, "47J")
+  const noAirports = parse("行程1《东航MU5338 01-04周一\n11:30\n计划\n已值机")
+  assert.equal(noAirports.fromPlace, "")
+  assert.equal(noAirports.toPlace, "")
+  evidence("header-date-and-scheduled-airports", trip)
+})
+
 test("standalone seat code does not steal an already recognized boarding gate", () => {
   const trip = parse("CA1234\n北京 → 上海\n08:00\n10:20\nGATE C12\n54K")
   assert.equal(trip.gate, "C12")

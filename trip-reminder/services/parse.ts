@@ -207,7 +207,7 @@ function parseRailPlaces(text: string): RailPlaces {
 }
 
 // 机场：显式标签优先，其次箭头与相邻的裸城市行，最后才扫描机场/航站楼/三字码。
-const FLIGHT_PLACE_BAD = /航空|公司|航班|登机|值机|座位|时间|日期|乘机|旅客|乘客|须知|注意|订单|改签|退票|携带|证件|请|^(?:起飞|出发|到达)机场$/
+const FLIGHT_PLACE_BAD = /航空|公司|航班|登机|值机|座位|时间|日期|乘机|旅客|乘客|须知|注意|订单|改签|退票|携带|证件|请|计划|待定|^(?:起飞|出发|到达)机场$/
 
 function cleanFlightPlace(value: string): string {
   const name = stationContext(value.replace(/[（(].*?[)）]/g, ""))
@@ -242,8 +242,8 @@ function parseFlightPlaces(text: string): { from: string; to: string; terminal: 
     if (!m) continue
     const norm = (v: string) => v.replace(/[（(].*?[)）]/g, "").replace(/[，,。;；、]+$/, "").trim()
     const from = norm(m[1]), to = norm(m[2])
-    const looksPlace = (v: string) => /[\u4e00-\u9fa5]{2}/.test(v) || /^[A-Z]{3}$/i.test(v.trim())
-    if (looksPlace(from) && looksPlace(to)) {
+    // 严格校验路线可信度，但保留既有可信机场的原始名称与边界符号。
+    if (cleanFlightPlace(from) && cleanFlightPlace(to)) {
       return { from, to, terminal: terminalOf(from, to) }
     }
   }
@@ -456,7 +456,7 @@ function parseFlight(text: string, flat: string, now: Date, candidates: OCRCandi
   const gateM = up.match(/(?:登机口|\bGATE\b)\s*[:：]?\s*([A-Z]?\s*\d{1,3}[A-Z]?)/)
   const gate = gateM ? gateM[1].replace(/\s+/g, "") : ""
 
-  const checkM = up.match(/值机柜台\s*[:\s]*([A-Z]?\d{1,3}\s*[-~—]\s*[A-Z]?\d{1,3}|[A-Z]?\d{1,3})/)
+  const checkM = up.match(/值机柜台\s*[:\s]*([A-Z]?\d{1,3}\s*[-~—]\s*[A-Z]?\d{1,3}|[A-Z]?\d{1,3}|[A-Z])(?=\s|$)/)
   const checkIn = checkM ? checkM[1].replace(/\s+/g, "") : ""
 
   const seatM = up.match(/(?:座位\s*(?:号)?|\bSEAT(?:\s+NO\.?)?\b)\s*[:：]?\s*(\d{1,3}\s*[A-Z])/)
