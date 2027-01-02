@@ -230,6 +230,28 @@ test("flight header dates are not routes and scheduled airports plus letter coun
   evidence("header-date-and-scheduled-airports", trip)
 })
 
+test("named airports outrank timezone metadata without disabling genuine IATA fallback", () => {
+  for (const zone of ["GMT", "UTC", "CMT"]) {
+    const text = [
+      "行程2《东航MU8629 01-05周二", `16:50 ${zone}+8计划`, "上海虹桥T1",
+      `计划${zone}+8`, "剩余3天出发", "19:20", "香港国际T1", "值机柜台 B", "登机口 待定",
+    ].join("\n")
+    const trip = parse(text)
+    assert.equal(trip.fromPlace, "上海虹桥T1", zone)
+    assert.equal(trip.toPlace, "香港国际T1", zone)
+    assert.equal(trip.departTime, "16:50", zone)
+    assert.equal(trip.arriveTime, "19:20", zone)
+    assert.equal(trip.checkIn, "B", zone)
+    assert.equal(trip.gate, "", zone)
+  }
+  const timezoneOnly = parse("MU8629\n16:50 GMT+8计划\n计划GMT+8\n19:20")
+  assert.equal(timezoneOnly.fromPlace, "")
+  assert.equal(timezoneOnly.toPlace, "")
+  const iata = parse("CA1234\n08:00\nSFO\n计划\n10:20\nJFK")
+  assert.equal(iata.fromPlace, "SFO")
+  assert.equal(iata.toPlace, "JFK")
+})
+
 test("standalone seat code does not steal an already recognized boarding gate", () => {
   const trip = parse("CA1234\n北京 → 上海\n08:00\n10:20\nGATE C12\n54K")
   assert.equal(trip.gate, "C12")

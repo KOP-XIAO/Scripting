@@ -276,13 +276,25 @@ function parseFlightPlaces(text: string): { from: string; to: string; terminal: 
     if (from && to && from !== to) return { from, to, terminal: terminalOf(from, to) }
   }
 
+  const namedAirportish = /([\u4e00-\u9fa5]{2,10}(?:国际)?机场|[\u4e00-\u9fa5]{2,8}(?=T[1-4]))(T[1-4])?/g
   const airportish = /([\u4e00-\u9fa5]{2,10}(?:国际)?机场|\b[A-Z]{3}\b|[\u4e00-\u9fa5]{2,8}(?=T[1-4]))(T[1-4])?/g
   const found: string[] = []
-  let m: RegExpExecArray | null
   const upper = text.toUpperCase()
-  while ((m = airportish.exec(upper)) !== null) {
-    const name = cleanFlightPlace(m[1] + (m[2] ?? ""))
-    if (name && !found.includes(name)) found.push(name)
+  const collect = (pattern: RegExp, skipTimeZones = false) => {
+    let m: RegExpExecArray | null
+    while ((m = pattern.exec(upper)) !== null) {
+      // 只在 +8 等时区上下文排除三字母元数据，不禁用真实 IATA 机场代码。
+      if (skipTimeZones && /^(?:GMT|UTC|CMT)$/.test(m[1])
+        && /^\s*[+-]\s*\d{1,2}/.test(upper.slice(m.index + m[0].length))) continue
+      const name = cleanFlightPlace(m[1] + (m[2] ?? ""))
+      if (name && !found.includes(name)) found.push(name)
+    }
+  }
+  // 成对的中文机场／航站楼证据优先；不足时回退到保留原文顺序的 IATA 扫描。
+  collect(namedAirportish)
+  if (found.length < 2) {
+    found.length = 0
+    collect(airportish, true)
   }
   return { from: found[0] ?? "", to: found[1] ?? "", terminal: terminalOf(found[0] ?? "", found[1] ?? "") }
 }
